@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/kedify/kedr/internal/model"
+	"github.com/kedify/recommender/scaling"
 )
 
 func liveEvidenceNotes(object model.Object) string {
@@ -60,4 +61,49 @@ func knownReplicas(value *int32) string {
 		return "unknown"
 	}
 	return strconv.Itoa(int(*value))
+}
+
+// cpuTargetNotes describes the hypothetical equivalent average CPU, without
+// forecasting replicas. Every selected replica must agree on the baseline.
+func cpuTargetNotes(scan model.Scan) string {
+	obj := scan.Object
+	target := scan.Recommended.Requests[model.CPU].Value
+	if obj.HPA == nil || len(obj.HPA.Live) != 1 || obj.HPA.Live[0].Owner == "unknown owner" || obj.IdentityAmbiguous || !target.Set || target.Unknown {
+		return ""
+	}
+	var notes []string
+	for _, m := range obj.HPA.Live[0].Metrics {
+		if m.Resource != model.CPU || m.TargetType != "Utilization" || m.Type == "ContainerResource" && m.Container != obj.Container {
+			continue
+		}
+		var impact *scaling.CPUImpact
+		valid := obj.InventoryAvailable && obj.ExcludedPods == 0 && obj.Release != ""
+		for _, p := range obj.Pods {
+			if p.Deleted {
+				continue
+			}
+			v, ok := scaling.UtilizationImpact(m.Type, m.TargetType, m.Container, obj.Container, int(m.Target), p.CPURequests, target.Value*1000)
+			if !ok || p.Release != obj.Release || (impact != nil && *impact != v) {
+				valid = false
+				break
+			}
+			impact = &v
+		}
+		if valid && impact != nil {
+			notes = append(notes, fmt.Sprintf("Equivalent CPU target %.2fm → %.2fm per replica", impact.Before, impact.After))
+		} else {
+			notes = append(notes, "Equivalent CPU target unavailable: verify current Pod requests")
+		}
+	}
+	return strings.Join(notes, ", ")
+}
+func liveScanNotes(scan model.Scan) string {
+	live := liveEvidenceNotes(scan.Object)
+	if impact := cpuTargetNotes(scan); impact != "" {
+		if live == "" {
+			return impact
+		}
+		return live + "; " + impact
+	}
+	return live
 }

@@ -1,0 +1,99 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/kedify/kedr/internal/config"
+	kube "github.com/kedify/kedr/internal/kubernetes"
+	"github.com/kedify/recommender/scaling"
+	"github.com/spf13/cobra"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+)
+
+// scalingCommand works with the Kubernetes metrics API even on clusters
+// without Prometheus. A bounded observation is kept in process for this run.
+func scalingCommand() *cobra.Command {
+	var ns, kubeconfig, cluster, operatorNamespace string
+	var duration, interval time.Duration
+	var jsonOutput bool
+	cmd := &cobra.Command{Use: "scaling SCALEDOBJECT", Short: "Review Redis queue activation on a live ScaledObject", Args: cobra.ExactArgs(1)}
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		if ns == "" || duration < 0 || duration > 2*time.Hour || interval < 5*time.Second || interval > scaling.MaxGap {
+			return errors.New("provide one namespace, a duration up to 2h, and an interval from 5s to 90s")
+		}
+		cfg := config.Default("simple")
+		if kubeconfig != "" {
+			cfg.Kubeconfig = &kubeconfig
+		}
+		if cluster != "" {
+			cfg.ClusterValues = []string{cluster}
+		}
+		clients, err := kube.NewLoader(cfg).Clients(cmd.Context())
+		if err != nil {
+			return err
+		}
+		if len(clients) != 1 {
+			return errors.New("select one Kubernetes context")
+		}
+		cli := clients[0].Typed.CoreV1().RESTClient()
+		read := func(ctx context.Context, path string, out any) error {
+			stream, err := cli.Get().RequestURI(path).SetHeader("Accept", "application/json").Stream(ctx)
+			if apierrors.IsForbidden(err) {
+				return scaling.ErrForbidden
+			}
+			if apierrors.IsNotFound(err) {
+				return scaling.ErrNotFound
+			}
+			if err != nil {
+				return err
+			}
+			defer func() { _ = stream.Close() }()
+			return scaling.Decode(stream, out)
+		}
+		var history scaling.Input
+		end := time.Now().Add(duration)
+		for {
+			ctx, cancel := context.WithTimeout(cmd.Context(), 15*time.Second)
+			samples, err := scaling.Collect(ctx, read, ns, args[0], operatorNamespace, time.Now)
+			cancel()
+			if err != nil {
+				return err
+			}
+			if len(samples) != 1 {
+				return fmt.Errorf("scoped ScaledObject %s/%s is missing or excluded", ns, args[0])
+			}
+			history.Append(samples[0])
+			if time.Now().Add(interval).After(end) {
+				break
+			}
+			select {
+			case <-cmd.Context().Done():
+				return cmd.Context().Err()
+			case <-time.After(interval):
+			}
+		}
+		result := scaling.Evaluate(history, time.Now())
+		if jsonOutput {
+			return json.NewEncoder(cmd.OutOrStdout()).Encode(result)
+		}
+		change := ""
+		if result.Proposed != nil {
+			change = fmt.Sprintf("%s · %d → %d\n", result.Field, result.Config.ActivationItems, *result.Proposed)
+		}
+		_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s/%s · %s (generation %d)\n%s%s\n%s\n", ns, args[0], result.Config.Version, result.Config.Generation, change, result.Reason, result.Next)
+		return err
+	}
+	f := cmd.Flags()
+	f.StringVar(&operatorNamespace, "keda-namespace", "keda", "Namespace of the KEDA operator")
+	f.StringVarP(&ns, "namespace", "n", "", "Namespace containing the ScaledObject")
+	f.StringVarP(&kubeconfig, "kubeconfig", "k", "", "Path to kubeconfig")
+	f.StringVar(&cluster, "context", "", "Kubernetes context")
+	f.DurationVar(&duration, "observe", 0, "Live observation window")
+	f.DurationVar(&interval, "interval", 10*time.Second, "Interval between reads")
+	f.BoolVar(&jsonOutput, "json", false, "Print the decision and measured evidence as JSON")
+	return cmd
+}

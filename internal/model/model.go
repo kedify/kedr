@@ -80,16 +80,17 @@ func EmptyAllocations() Allocations {
 }
 
 type Pod struct {
-	Name               string      `json:"name" yaml:"name"`
-	Deleted            bool        `json:"deleted" yaml:"deleted"`
-	UID                string      `json:"-" yaml:"-"`
-	Release            string      `json:"-" yaml:"-"`
-	CreatedAt          int64       `json:"-" yaml:"-"`
-	ContainerStartedAt int64       `json:"-" yaml:"-"`
-	ContainerID        string      `json:"-" yaml:"-"`
-	EndedAt            int64       `json:"-" yaml:"-"`
-	Image              string      `json:"-" yaml:"-"`
-	Allocations        Allocations `json:"-" yaml:"-"`
+	CPURequests        map[string]float64 `json:"-" yaml:"-"`
+	Name               string             `json:"name" yaml:"name"`
+	Deleted            bool               `json:"deleted" yaml:"deleted"`
+	UID                string             `json:"-" yaml:"-"`
+	Release            string             `json:"-" yaml:"-"`
+	CreatedAt          int64              `json:"-" yaml:"-"`
+	ContainerStartedAt int64              `json:"-" yaml:"-"`
+	ContainerID        string             `json:"-" yaml:"-"`
+	EndedAt            int64              `json:"-" yaml:"-"`
+	Image              string             `json:"-" yaml:"-"`
+	Allocations        Allocations        `json:"-" yaml:"-"`
 }
 
 // Release describes a ReplicaSet or controller revision, newest first in reports.

@@ -81,6 +81,14 @@ scrapeConfigs:
 VALS
 ```
 
+To inspect a live Redis-backed ScaledObject, observe repeated queue starts through the Kubernetes API:
+
+```sh
+kedr scaling my-worker --namespace my-app --context my-cluster --observe=12m --interval=5s
+```
+
+The report names the owning field, effective controller, evidence window and missing gates. Use `--json` for the normalized decision. A single read can explain a missing input. A numeric activation change requires two measured cold starts, the owner annotations `insights.kedify.io/queue-wait-seconds` and `insights.kedify.io/queue-consumer: exclusive`, and read access to the matching external metric. Set `--keda-namespace` when the operator is outside `keda`.
+
 Use `kedr simple --help` or `kedr simple_limit --help` for the complete option reference.
 
 Table output includes a saved-run reference and an `explain` hint. Add `--explain`
