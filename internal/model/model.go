@@ -81,6 +81,8 @@ func EmptyAllocations() Allocations {
 }
 
 type Pod struct {
+	GPUCount           float64     `json:"-" yaml:"-"`
+	GPUProfile         string      `json:"-" yaml:"-"`
 	JVMExpected        bool        `json:"-" yaml:"-"`
 	Name               string      `json:"name" yaml:"name"`
 	Deleted            bool        `json:"deleted" yaml:"deleted"`
@@ -167,8 +169,6 @@ type PodFailureObservation struct {
 
 type Object struct {
 	RuntimeGuidance []runtimeguidance.Finding           `json:"runtimeGuidance,omitempty" yaml:"runtimeGuidance,omitempty"`
-	GPUCount        float64                             `json:"-" yaml:"-"`
-	GPUProfile      string                              `json:"-" yaml:"-"`
 	LivePodFailures []PodFailureObservation             `json:"-" yaml:"-"`
 	Classification  *analysis.ClassificationObservation `json:"-" yaml:"-"`
 	Cluster         *string                             `json:"cluster" yaml:"cluster"`

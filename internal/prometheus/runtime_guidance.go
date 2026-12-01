@@ -41,48 +41,56 @@ func (c *Client) RuntimeGuidance(ctx context.Context, o model.Object, metrics st
 	}
 	slices.Sort(ids)
 	q := fmt.Sprintf(`%s{namespace=%q,container=%q,podUID=~%q%s}[%ds]`, rg.Metric, o.Namespace, o.Container, strings.Join(ids, "|"), clusterMatcher(c.cfg), int64(rg.Window.Seconds()))
-	rows, err := c.do(ctx, "/api/v1/query", url.Values{"query": {q}, "time": {strconv.FormatFloat(float64(scope.At)/1000, 'f', 3, 64)}, "limit": {"513"}})
-	if err != nil {
-		return nil, err
+	pods := map[string]model.Pod{}
+	for _, pod := range o.Pods {
+		if !pod.Deleted && pod.EndedAt == 0 && pod.Release != "" && pod.Release != o.Release {
+			scope.Complete = false
+		}
+		if _, ok := scope.CurrentPods[pod.UID]; ok {
+			pods[pod.UID] = pod
+		}
 	}
+	rows, queryErr := c.do(ctx, "/api/v1/query", url.Values{"query": {q}, "time": {strconv.FormatFloat(float64(scope.At)/1000, 'f', 3, 64)}, "limit": {"513"}})
 	if len(rows) > 512 {
-		return nil, errors.New("runtime exporter series budget exceeded")
+		queryErr = errors.New("runtime exporter series budget exceeded")
+	}
+	if queryErr != nil {
+		rows = nil
+		scope.Complete = false
 	}
 	var streams []rg.Series
+	allocated := map[string]bool{}
+	marked := map[string]bool{}
 	for _, row := range rows {
 		s := rg.FromLabels(func(k string) string { return row.Metric[k] })
-		if _, ok := scope.CurrentPods[s.PodUID]; !ok {
+		pod, ok := pods[s.PodUID]
+		if !ok || s.Namespace != o.Namespace || s.Container != o.Container || (s.WorkloadUID != "" && s.WorkloadUID != o.UID) || (s.Revision != "" && s.Revision != o.Release) {
 			continue
-		}
-		if s.Signal == "allocation" && (s.Profile != o.GPUProfile || o.GPUCount <= 0) {
-			scope.Complete = false
 		}
 		for _, p := range row.Values {
 			s.Values = append(s.Values, analysis.Sample{Timestamp: int64(math.Round(p.Time * 1000)), Value: p.Value})
 		}
-		if s.Signal == "allocation" && len(s.Values) > 0 && s.Values[len(s.Values)-1].Value != o.GPUCount {
-			scope.Complete = false
+		if s.Signal == "allocation" && s.Source == "kubernetes" && len(s.Values) > 0 {
+			allocated[s.PodUID] = true
+			if s.Profile != pod.GPUProfile || pod.GPUCount <= 0 || s.Values[len(s.Values)-1].Value != pod.GPUCount {
+				scope.Complete = false
+			}
+		}
+		if s.Signal == "jvm_expected" && s.Source == "kubernetes" {
+			marked[s.PodUID] = true
 		}
 		streams = append(streams, s)
 	}
-	for _, pod := range o.Pods {
-		if _, ok := scope.CurrentPods[pod.UID]; ok && pod.JVMExpected && !slices.ContainsFunc(streams, func(s rg.Series) bool { return s.PodUID == pod.UID && s.Signal == "jvm_expected" }) {
-			streams = append(streams, rg.Series{PodUID: pod.UID, Namespace: o.Namespace, Container: o.Container, Signal: "jvm_expected", Source: "kubernetes", Values: []analysis.Sample{{Timestamp: o.ObservedAt, Value: 1}}})
+	for uid, pod := range pods {
+		add := func(signal, profile string, value float64) {
+			streams = append(streams, rg.Series{PodUID: uid, Namespace: o.Namespace, Container: o.Container, WorkloadUID: o.UID, Revision: o.Release, Signal: signal, Source: "kubernetes", Profile: profile, Values: []analysis.Sample{{Timestamp: o.ObservedAt, Value: value}}})
+		}
+		if pod.GPUCount > 0 && !allocated[uid] {
+			add("allocation", pod.GPUProfile, pod.GPUCount)
+		}
+		if pod.JVMExpected && !marked[uid] {
+			add("jvm_expected", "", 1)
 		}
 	}
-	for uid := range scope.CurrentPods {
-		if o.GPUCount > 0 {
-			recorded := false
-			for _, s := range streams {
-				if s.PodUID == uid && s.Signal == "allocation" {
-					recorded = true
-					break
-				}
-			}
-			if !recorded {
-				streams = append(streams, rg.Series{PodUID: uid, Namespace: o.Namespace, Container: o.Container, Signal: "allocation", Source: "kubernetes", Profile: o.GPUProfile, Values: []analysis.Sample{{Timestamp: o.ObservedAt, Value: o.GPUCount}}})
-			}
-		}
-	}
-	return rg.Analyze(scope, streams), nil
+	return rg.Analyze(scope, streams), queryErr
 }

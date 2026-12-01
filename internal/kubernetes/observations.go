@@ -197,7 +197,8 @@ func (l *Loader) Observe(ctx context.Context, clients Clients, object model.Obje
 		deleted := pod.DeletionTimestamp != nil || pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed
 		failure := model.PodFailureObservation{PodName: pod.Name, PodUID: string(pod.UID), Release: release,
 			Evicted: pod.Status.Phase == corev1.PodFailed && pod.Status.Reason == "Evicted"}
-		p := model.Pod{JVMExpected: pod.Annotations["insights.kedify.io/jvm-container"] == object.Container, Name: pod.Name, UID: string(pod.UID), Release: release, CreatedAt: pod.CreationTimestamp.UnixMilli(), Deleted: deleted, Image: container.Image, Allocations: allocations(*container)}
+		gpuCount, gpuProfile := gpuAllocation(container.Resources.Limits)
+		p := model.Pod{GPUCount: gpuCount, GPUProfile: gpuProfile, JVMExpected: pod.Annotations["insights.kedify.io/jvm-container"] == object.Container, Name: pod.Name, UID: string(pod.UID), Release: release, CreatedAt: pod.CreationTimestamp.UnixMilli(), Deleted: deleted, Image: container.Image, Allocations: allocations(*container)}
 		// Without applied status, an active resize leaves the current settings unknown.
 		if pod.Status.Resize != "" || slices.ContainsFunc(pod.Status.Conditions, func(c corev1.PodCondition) bool { //nolint:staticcheck // older kubelets expose resize state only here
 			return c.Status == corev1.ConditionTrue && (c.Type == corev1.PodResizePending || c.Type == corev1.PodResizeInProgress)
@@ -292,4 +293,22 @@ func (l *Loader) Observe(ctx context.Context, clients Clients, object model.Obje
 	}
 	sort.Slice(object.Pods, func(i, j int) bool { return object.Pods[i].Name < object.Pods[j].Name })
 	return object, nil
+}
+
+func gpuAllocation(limits corev1.ResourceList) (float64, string) {
+	var gpuCount float64
+	gpuProfile := ""
+	for name, quantity := range limits {
+		res := string(name)
+		if res == "nvidia.com/gpu" || strings.HasPrefix(res, "nvidia.com/mig-") {
+			gpuCount += quantity.AsApproximateFloat64()
+			if gpuProfile != "" {
+				gpuProfile = "mixed"
+			} else {
+				gpuProfile = res
+			}
+		}
+	}
+
+	return gpuCount, gpuProfile
 }

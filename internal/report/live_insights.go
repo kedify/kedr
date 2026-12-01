@@ -9,7 +9,7 @@ import (
 	"github.com/kedify/kedr/internal/model"
 )
 
-func liveEvidenceNotes(object model.Object) string {
+func liveEvidenceNotes(object model.Object, explain bool) string {
 	var notes []string
 	for _, f := range object.RuntimeGuidance {
 		text := strings.ToUpper(f.Resource) + " · " + f.State + " · " + f.Summary
@@ -28,6 +28,9 @@ func liveEvidenceNotes(object model.Object) string {
 			text += " (missing: " + strings.Join(f.Missing, ", ") + ")"
 		}
 		notes = append(notes, text)
+	}
+	if !explain {
+		return strings.Join(notes, "; ")
 	}
 	for _, failure := range object.LivePodFailures {
 		if failure.Release != object.Release || object.Release == "" {

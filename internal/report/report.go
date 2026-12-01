@@ -199,7 +199,7 @@ func renderTable(report model.Report, cfg *config.Config, color, includeLive boo
 		fmt.Fprintf(&output, "Kedify Recommender — %s\n\nQuery history: %g hours; minimum sizing history: %g hours; native CPU/memory scrape samples\n%s", cfg.Strategy, cfg.HistoryDuration, cfg.MinimumHistoryHours, warning)
 		if includeLive && (cfg.Explain || cfg.RuntimeGuidance) {
 			for _, scan := range report.Scans {
-				if note := liveEvidenceNotes(scan.Object); note != "" {
+				if note := liveEvidenceNotes(scan.Object, cfg.Explain); note != "" {
 					fmt.Fprintf(&output, "\n%s/%s/%s: %s", scan.Object.Namespace, scan.Object.Name, scan.Object.Container, note)
 				}
 			}
@@ -331,7 +331,7 @@ func renderTable(report model.Report, cfg *config.Config, color, includeLive boo
 		if cfg.Explain {
 			text = scanNotes(scan, tableQuantity)
 		}
-		if live := liveEvidenceNotes(scan.Object); includeLive && live != "" {
+		if live := liveEvidenceNotes(scan.Object, cfg.Explain); includeLive && live != "" {
 			if text != "" {
 				text += "; "
 			}

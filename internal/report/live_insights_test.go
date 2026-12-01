@@ -19,7 +19,7 @@ func TestLiveEvidenceIsVisibleAndExcludedFromSavedScan(t *testing.T) {
 			{PodName: "old-pod-live", Release: "old", Restarts: &count},
 		},
 	}}
-	text := liveEvidenceNotes(scan.Object)
+	text := liveEvidenceNotes(scan.Object, true)
 	for _, token := range []string{"Multiple HPAs", "hpa-one-live", "hpa-two-live", "pod-one-live restarts 1", "OOMKilled", "desired unknown"} {
 		if !strings.Contains(text, token) {
 			t.Fatalf("missing %q in %q", token, text)

@@ -162,10 +162,10 @@ func Run(ctx context.Context, cfg *config.Config) error {
 				metrics, metricWarnings := state.prom.Gather(groupCtx, object)
 				if cfg.RuntimeGuidance {
 					findings, err := state.prom.RuntimeGuidance(groupCtx, object, metrics)
+					object.RuntimeGuidance = findings
 					if err != nil {
 						object.Warnings = append(object.Warnings, "RuntimeEvidenceUnavailable")
-					} else {
-						object.RuntimeGuidance = findings
+						log.Debugf("Runtime evidence for %s/%s/%s: %v", object.Namespace, object.Name, object.Container, err)
 					}
 				}
 				metricsTime := time.Since(started)
