@@ -493,3 +493,11 @@ see [LICENSE](LICENSE). Third-party attribution and license notices are in
 The linked Kedify Recommender module has separate commercial/public-source terms;
 see that module's `LICENSE` and `PUBLIC_SOURCE_LICENSE`. Include applicable
 dependency license notices when distributing binaries.
+
+## GPU and JVM observations
+
+Pass `--runtime-guidance` with the Prometheus URL of a configured exporter source. KEDR joins the [normalized inputs](https://github.com/kedify/recommender/tree/insights-step6-recommender/runtimeguidance) to live workload and container identity. The table shows the finding and selected readings. JSON includes each source, Pod UID, device profile, minute maxima, observation coverage, and any missing inputs.
+
+Current whole-device GPU limits are visible with a single live observation. GPU-hours require interval measurements. Add the Pod template annotation `insights.kedify.io/jvm-container: app` for a JVM container named `app` when you want missing exporter data to produce an explicit hold. A configured source can report JVM evidence without the annotation.
+
+A numeric proposal is a canary suggestion for operator review. The [Step 6 fixtures](https://github.com/kedify/examples/tree/insights-step6-examples/test-data/insights-step6) exercise a live JVM and a replayed two-device serving worker.

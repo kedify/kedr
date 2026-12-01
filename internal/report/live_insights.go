@@ -11,6 +11,24 @@ import (
 
 func liveEvidenceNotes(object model.Object) string {
 	var notes []string
+	for _, f := range object.RuntimeGuidance {
+		text := strings.ToUpper(f.Resource) + " · " + f.State + " · " + f.Summary
+		for _, r := range f.Readings {
+			switch r.Signal {
+			case "heap_used", "heap_max", "container_limit":
+				text += fmt.Sprintf(" · %s %.1f MiB", strings.ReplaceAll(r.Signal, "_", " "), r.Last/(1<<20))
+			case "framebuffer_used", "utilization":
+				text += fmt.Sprintf(" · %s %s %.1f %s", r.Device, strings.ReplaceAll(r.Signal, "_", " "), r.Last, r.Unit)
+			}
+		}
+		if f.ResourceHours != nil {
+			text += fmt.Sprintf(" · %.2f GPU-hours observed", *f.ResourceHours)
+		}
+		if len(f.Missing) > 0 {
+			text += " (missing: " + strings.Join(f.Missing, ", ") + ")"
+		}
+		notes = append(notes, text)
+	}
 	for _, failure := range object.LivePodFailures {
 		if failure.Release != object.Release || object.Release == "" {
 			continue

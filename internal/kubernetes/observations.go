@@ -197,7 +197,7 @@ func (l *Loader) Observe(ctx context.Context, clients Clients, object model.Obje
 		deleted := pod.DeletionTimestamp != nil || pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed
 		failure := model.PodFailureObservation{PodName: pod.Name, PodUID: string(pod.UID), Release: release,
 			Evicted: pod.Status.Phase == corev1.PodFailed && pod.Status.Reason == "Evicted"}
-		p := model.Pod{Name: pod.Name, UID: string(pod.UID), Release: release, CreatedAt: pod.CreationTimestamp.UnixMilli(), Deleted: deleted, Image: container.Image, Allocations: allocations(*container)}
+		p := model.Pod{JVMExpected: pod.Annotations["insights.kedify.io/jvm-container"] == object.Container, Name: pod.Name, UID: string(pod.UID), Release: release, CreatedAt: pod.CreationTimestamp.UnixMilli(), Deleted: deleted, Image: container.Image, Allocations: allocations(*container)}
 		// Without applied status, an active resize leaves the current settings unknown.
 		if pod.Status.Resize != "" || slices.ContainsFunc(pod.Status.Conditions, func(c corev1.PodCondition) bool { //nolint:staticcheck // older kubelets expose resize state only here
 			return c.Status == corev1.ConditionTrue && (c.Type == corev1.PodResizePending || c.Type == corev1.PodResizeInProgress)

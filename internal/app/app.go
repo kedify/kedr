@@ -160,6 +160,14 @@ func Run(ctx context.Context, cfg *config.Config) error {
 				historyTime := time.Since(started)
 				started = time.Now()
 				metrics, metricWarnings := state.prom.Gather(groupCtx, object)
+				if cfg.RuntimeGuidance {
+					findings, err := state.prom.RuntimeGuidance(groupCtx, object, metrics)
+					if err != nil {
+						object.Warnings = append(object.Warnings, "RuntimeEvidenceUnavailable")
+					} else {
+						object.RuntimeGuidance = findings
+					}
+				}
 				metricsTime := time.Since(started)
 				object.Warnings = append(object.Warnings, metricWarnings...)
 				started = time.Now()

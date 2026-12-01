@@ -9,6 +9,7 @@ import (
 	"sort"
 
 	"github.com/kedify/recommender/analysis"
+	"github.com/kedify/recommender/runtimeguidance"
 )
 
 type ResourceType string
@@ -80,6 +81,7 @@ func EmptyAllocations() Allocations {
 }
 
 type Pod struct {
+	JVMExpected        bool        `json:"-" yaml:"-"`
 	Name               string      `json:"name" yaml:"name"`
 	Deleted            bool        `json:"deleted" yaml:"deleted"`
 	UID                string      `json:"-" yaml:"-"`
@@ -164,6 +166,9 @@ type PodFailureObservation struct {
 }
 
 type Object struct {
+	RuntimeGuidance []runtimeguidance.Finding           `json:"runtimeGuidance,omitempty" yaml:"runtimeGuidance,omitempty"`
+	GPUCount        float64                             `json:"-" yaml:"-"`
+	GPUProfile      string                              `json:"-" yaml:"-"`
 	LivePodFailures []PodFailureObservation             `json:"-" yaml:"-"`
 	Classification  *analysis.ClassificationObservation `json:"-" yaml:"-"`
 	Cluster         *string                             `json:"cluster" yaml:"cluster"`
