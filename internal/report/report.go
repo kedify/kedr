@@ -212,7 +212,7 @@ func renderTable(report model.Report, cfg *config.Config, color, includeLive boo
 	for i, s := range report.Scans {
 		hasOOM := cfg.UseOOMKillData && latestOOM(s) > 0
 		hasLeak := cfg.DetectMemoryLeaks && hasPotentialMemoryLeak(s)
-		if !cfg.Full && !hasTableChange(s) && !hasOOM && !hasLeak && (!cfg.ClassifyWorkloads || len(featureNames(s)) == 0) {
+		if !cfg.Full && s.Batch == nil && !hasTableChange(s) && !hasOOM && !hasLeak && (!cfg.ClassifyWorkloads || len(featureNames(s)) == 0) {
 			continue
 		}
 		visible = append(visible, i)
@@ -253,14 +253,18 @@ func renderTable(report model.Report, cfg *config.Config, color, includeLive boo
 			}
 			row = append(row, name)
 		}
-		row = append(row, scan.Object.Namespace, scan.Object.Name, scan.Object.Kind, strconv.Itoa(scan.Object.CurrentPods()), strconv.Itoa(scan.Object.DeletedPods()), scan.Object.Container)
+		currentPods, oldPods := strconv.Itoa(scan.Object.CurrentPods()), strconv.Itoa(scan.Object.DeletedPods())
+		if scan.Batch != nil {
+			currentPods, oldPods = "?", "?"
+		}
+		row = append(row, scan.Object.Namespace, scan.Object.Name, scan.Object.Kind, currentPods, oldPods, scan.Object.Container)
 		for _, r := range model.ResourceTypes {
 			format := tableQuantity(r)
 			current := scan.Object.Allocations.Requests[r]
 			recommended := scan.Recommended.Requests[r]
 			request := tableTransition(current, recommended, format)
 			change := diff(current, recommended, tableDiffMultiplier(scan, r), format)
-			if request == "" || (!current.Set && !current.Unknown && recommended.Value.Set && !recommended.Value.Unknown) {
+			if scan.Batch != nil || request == "" || (!current.Set && !current.Unknown && recommended.Value.Set && !recommended.Value.Unknown) {
 				change = ""
 			}
 			row = append(row, change, request, tableTransition(scan.Object.Allocations.Limits[r], scan.Recommended.Limits[r], format))
@@ -321,14 +325,14 @@ func renderTable(report model.Report, cfg *config.Config, color, includeLive boo
 	if len(visible) == 0 && len(report.Scans) > 0 {
 		table = title + "No resource changes to display. Use --full to show all rows."
 	}
-	if !cfg.Explain {
-		return table
-	}
 	var notes strings.Builder
 	for _, i := range visible {
 		scan := report.Scans[i]
+		if !cfg.Explain && scan.Batch == nil {
+			continue
+		}
 		text := scanNotes(scan, tableQuantity)
-		if live := liveEvidenceNotes(scan.Object); includeLive && live != "" {
+		if live := liveEvidenceNotes(scan.Object); cfg.Explain && includeLive && live != "" {
 			if text != "" {
 				text += "; "
 			}
@@ -337,6 +341,9 @@ func renderTable(report model.Report, cfg *config.Config, color, includeLive boo
 		if text != "" {
 			fmt.Fprintf(&notes, "\n%s/%s/%s: %s", scan.Object.Namespace, scan.Object.Name, scan.Object.Container, text)
 		}
+	}
+	if !cfg.Explain {
+		return table + notes.String()
 	}
 	return table + "\nDiff columns: total request change across current pods. Requests and limits are per container. OOM rows with no current pods show the per-container memory change. Values are rounded for display." + notes.String() + fmt.Sprintf("\n%d points - %s", report.Score, report.ScoreLetter())
 }
@@ -432,6 +439,16 @@ func scanNoteEntries(scan model.Scan, format func(model.ResourceType) func(float
 	parts := make([]scanNote, 0, len(scan.Object.Warnings)+len(scan.ReleaseComparisons))
 	for _, warning := range scan.Object.Warnings {
 		parts = append(parts, scanNote{Text: warning})
+	}
+	if b := scan.Batch; b != nil {
+		parts = append(parts, scanNote{Text: fmt.Sprintf("%d succeeded, %d failed, %d incomplete, %d without measured memory. %s", b.Successful, b.Failed, b.Incomplete, b.MissingUsage, b.Reason)})
+		if b.FastestMS > 0 {
+			parts = append(parts, scanNote{Text: fmt.Sprintf("Observed completion %.1f–%.1fs.", float64(b.FastestMS)/1000, float64(b.SlowestMS)/1000)})
+		}
+		if b.ProposedRequest > 0 {
+			parts = append(parts, scanNote{Text: b.Tradeoff})
+		}
+		return parts
 	}
 	hasSizingSources := false
 	for _, comparison := range scan.ReleaseComparisons {

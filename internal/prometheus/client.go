@@ -25,6 +25,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 	"github.com/kedify/kedr/internal/config"
 	"github.com/kedify/kedr/internal/strategy"
+	"github.com/kedify/recommender/batch"
 )
 
 type Logger interface {
@@ -116,8 +117,9 @@ func New(ctx context.Context, cfg *config.Config, endpoint string, logger Logger
 }
 
 type apiResponse struct {
-	Status string `json:"status"`
-	Data   struct {
+	Warnings []string `json:"warnings"`
+	Status   string   `json:"status"`
+	Data     struct {
 		ResultType string   `json:"resultType"`
 		Result     []series `json:"result"`
 	} `json:"data"`
@@ -224,6 +226,9 @@ func (c *Client) do(ctx context.Context, path string, params url.Values) ([]seri
 		if decoded.Status != "success" {
 			lastErr = fmt.Errorf("prometheus query failed: %s", decoded.Error)
 			continue
+		}
+		if strings.HasPrefix(params.Get("query"), batch.Metric+"{") && (len(decoded.Warnings) > 0 || decoded.Data.ResultType != "matrix") {
+			return nil, errors.New("incomplete batch history response")
 		}
 		return decoded.Data.Result, nil
 	}

@@ -373,6 +373,8 @@ unsupported. A GroupedJob spans independent Job UIDs and cannot currently be pas
 as one trustworthy analyzer target: it is reported with unavailable identity and
 `GroupedJobIdentityUnsupported`, not a pooled recommendation.
 
+For fixed-input batch reviews, label the Pod template with `insights.kedify.io/batch-input` and select `--resource CronJob`, `--resource ScaledJob` or `--resource Job`. The selected Prometheus must contain the Agent's `kedify_insights_batch_attempt` family. Use the Prometheus cluster label options with a multi-cluster source. The JSON report counts executions across the selected window and details up to 24 recent Jobs with their Pod attempts. It includes the number omitted from the detail list, observed completion time, requested resource-time, and the reason for a memory request proposal or hold. Three comparable successes with measured working sets can support a bounded reservation increase. A standalone Job supplies one execution.
+
 Pods with no owner references, such as those created with `kubectl run`, are included
 by default with `Kind = Standalone Pod`, one row per regular container. Mirror/static
 pods are excluded. Use `--resource Pod` (or `--resource StandalonePod`) to scan only
