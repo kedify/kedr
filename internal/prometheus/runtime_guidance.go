@@ -40,7 +40,7 @@ func (c *Client) RuntimeGuidance(ctx context.Context, o model.Object, metrics st
 		return nil, errors.New("runtime Pod budget exceeded")
 	}
 	slices.Sort(ids)
-	q := fmt.Sprintf(`%s{namespace=%q,container=%q,podUID=~%q%s}[%ds]`, rg.Metric, o.Namespace, o.Container, strings.Join(ids, "|"), clusterMatcher(c.cfg), int64(rg.Window.Seconds()))
+	q := fmt.Sprintf(`%s{namespace=%q,container=%q,podUID=~%q%s}[%ds]`, rg.Metric, o.Namespace, o.Container, strings.Join(ids, "|"), clusterMatcher(c.cfg), int64(rg.QueryWindow.Seconds()))
 	pods := map[string]model.Pod{}
 	for _, pod := range o.Pods {
 		if !pod.Deleted && pod.EndedAt == 0 && pod.Release != "" && pod.Release != o.Release {
