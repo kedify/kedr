@@ -81,7 +81,9 @@ scrapeConfigs:
 VALS
 ```
 
-Review an owning ScaledObject with `kedr scaling NAME -n NAMESPACE`. It checks controller health, repeated HPA ceiling or minimum constraints, replica readiness and KEDA scale-to-zero cooldown. Bounds lead to an investigation. Set `insights.kedify.io/ready-within-seconds` and `insights.kedify.io/max-extra-idle-seconds` on a single-trigger, zero-minimum owner to evaluate repeated cold returns. Two observed returns establish a cooldown candidate in whole polling intervals. A later return must confirm it within the idle budget. HPA stabilization is a separate setting.
+Review an owning ScaledObject with `kedr scaling NAME -n NAMESPACE`. It checks controller health, repeated HPA ceiling or minimum constraints, replica readiness and KEDA scale-to-zero cooldown. The minimum is an investigation. Set `insights.kedify.io/ready-within-seconds` and `insights.kedify.io/max-extra-idle-seconds` on a single-trigger, zero-minimum owner to evaluate repeated cold returns. Two observed returns establish a cooldown candidate in whole polling intervals. A later return must confirm it within the idle budget. HPA stabilization is a separate setting.
+
+For a ceiling review, set `insights.kedify.io/max-safe-replicas` to the largest count the workload owner has approved for cost and downstream capacity. Observe for more than five minutes. One external `AverageValue` metric can support a numeric `spec.maxReplicaCount` when the HPA reports fresh per-replica values that agree on a count at the existing cap. One CPU utilization trigger can support one additional worker when the HPA limit and request-based CPU readings agree. Unclear metric identity, precision, coverage or budget produces an investigation. The report uses the generated HPA's existing readings.
 
 An optional Redis list extension evaluates queue activation when the owner declares an exclusive consumer and wait objective:
 
