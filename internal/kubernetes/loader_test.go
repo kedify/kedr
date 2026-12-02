@@ -12,6 +12,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
@@ -154,7 +155,7 @@ func TestMetricsDiscoveryUsesOneInventoryPerKind(t *testing.T) {
 	}
 }
 
-func TestBatchChildRemainsVisibleWhenParentIsNotSelected(t *testing.T) {
+func TestBatchChildVisibilityFollowsSelectedParent(t *testing.T) {
 	cfg := config.Default("simple")
 	cfg.NamespaceValues = []string{"default"}
 	cfg.ResourceValues = []string{"Job", "ScaledJob"}
@@ -167,5 +168,21 @@ func TestBatchChildRemainsVisibleWhenParentIsNotSelected(t *testing.T) {
 	got, err := NewLoader(cfg).List(t.Context(), clients)
 	if err != nil || len(got) != 1 || got[0].UID != "job" || got[0].BatchInput == nil {
 		t.Fatalf("unrepresented parent hid Job: %+v (%v)", got, err)
+	}
+	spec, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&job.Spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "keda.sh/v1alpha1", "kind": "ScaledJob",
+		"metadata": map[string]any{"name": "hidden", "namespace": "default", "uid": "parent"},
+		"spec":     map[string]any{"jobTargetRef": spec},
+	}}
+	if _, err := clients.Dynamic.Resource(scaledJobGVR).Namespace("default").Create(t.Context(), parent, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	got, err = NewLoader(cfg).List(t.Context(), clients)
+	if err != nil || len(got) != 1 || got[0].Kind != "ScaledJob" || got[0].UID != "parent" {
+		t.Fatalf("selected parent did not replace its child: %+v (%v)", got, err)
 	}
 }
