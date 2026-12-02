@@ -81,7 +81,9 @@ scrapeConfigs:
 VALS
 ```
 
-To inspect a live Redis-backed ScaledObject, observe repeated queue starts through the Kubernetes API:
+Review an owning ScaledObject with `kedr scaling NAME -n NAMESPACE`. It checks controller health, repeated HPA ceiling or minimum constraints, replica readiness and KEDA scale-to-zero cooldown. Bounds lead to an investigation. Set `insights.kedify.io/ready-within-seconds` and `insights.kedify.io/max-extra-idle-seconds` on a single-trigger, zero-minimum owner to evaluate repeated cold returns. Two observed returns establish a cooldown candidate in whole polling intervals. A later return must confirm it within the idle budget. HPA stabilization is a separate setting.
+
+An optional Redis list extension evaluates queue activation when the owner declares an exclusive consumer and wait objective:
 
 ```sh
 kedr scaling my-worker --namespace my-app --context my-cluster --observe=12m --interval=5s

@@ -20,7 +20,7 @@ func scalingCommand() *cobra.Command {
 	var ns, kubeconfig, cluster, operatorNamespace string
 	var duration, interval time.Duration
 	var jsonOutput bool
-	cmd := &cobra.Command{Use: "scaling SCALEDOBJECT", Short: "Review Redis queue activation on a live ScaledObject", Args: cobra.ExactArgs(1)}
+	cmd := &cobra.Command{Use: "scaling SCALEDOBJECT", Short: "Review live ScaledObject health, bounds, cooldown and queue activation", Args: cobra.ExactArgs(1)}
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		if ns == "" || duration < 0 || duration > 2*time.Hour || interval < 5*time.Second || interval > scaling.MaxGap {
 			return errors.New("provide one namespace, a duration up to 2h, and an interval from 5s to 90s")
@@ -76,32 +76,56 @@ func scalingCommand() *cobra.Command {
 			case <-time.After(interval):
 			}
 		}
-		result := scaling.Evaluate(history, time.Now())
+		findings := scaling.Findings(history, time.Now())
 		if jsonOutput {
-			return json.NewEncoder(cmd.OutOrStdout()).Encode(result)
-		}
-		change := ""
-		if result.Proposed != nil {
-			change = fmt.Sprintf("%s · %d → %d\n", result.Field, result.Config.ActivationItems, *result.Proposed)
-		}
-		scope := fmt.Sprintf("ScaledObject %s/%s · generation %d", ns, args[0], result.Config.Generation)
-		if c := result.Config; c.Target != "" {
-			scope += "\nTarget " + c.Target
-			if c.Release != "" {
-				scope += " · revision " + c.Release
+			// Preserve the original single-decision Redis fields for existing clients.
+			legacy := scaling.Result{Config: history.Config, Reason: "No supported finding in the observed window."}
+			if len(findings) > 0 {
+				legacy = findings[0]
 			}
-			if c.Controller != "" {
-				scope += "\n" + c.ControllerKind + " " + c.Controller
+			for _, f := range findings {
+				if f.Setting == "redis-activation" {
+					legacy = f
+				}
 			}
-			if c.Version != "" {
-				scope += " · KEDA " + c.Version
+			return json.NewEncoder(cmd.OutOrStdout()).Encode(struct {
+				scaling.Result
+				Findings []scaling.Result `json:"findings"`
+			}{legacy, findings})
+		}
+		if len(findings) == 0 {
+			_, err = fmt.Fprintln(cmd.OutOrStdout(), "No supported finding in the observed window.")
+			return err
+		}
+		for _, result := range findings {
+			change := ""
+			if result.Remove {
+				change = result.Field + " · remove explicit value\n"
+			} else if result.Proposed != nil && result.Original != nil {
+				change = fmt.Sprintf("%s · %d → %d\n", result.Field, *result.Original, *result.Proposed)
+			}
+			scope := fmt.Sprintf("ScaledObject %s/%s · generation %d", ns, args[0], result.Config.Generation)
+			if c := result.Config; c.Target != "" {
+				scope += "\nTarget " + c.Target
+				if c.Release != "" {
+					scope += " · revision " + c.Release
+				}
+				if c.Controller != "" {
+					scope += "\n" + c.ControllerKind + " " + c.Controller
+				}
+				if c.Version != "" {
+					scope += " · KEDA " + c.Version
+				}
+			}
+			if result.From > 0 && result.To > 0 {
+				scope += "\nObserved " + time.UnixMilli(result.From).UTC().Format(time.RFC3339) + " – " + time.UnixMilli(result.To).UTC().Format(time.RFC3339)
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s\n%s%s\n%s\n", scope, change, result.Reason, result.Next)
+			if err != nil {
+				return err
 			}
 		}
-		if result.From > 0 && result.To > 0 {
-			scope += "\nObserved " + time.UnixMilli(result.From).UTC().Format(time.RFC3339) + " – " + time.UnixMilli(result.To).UTC().Format(time.RFC3339)
-		}
-		_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s\n%s%s\n%s\n", scope, change, result.Reason, result.Next)
-		return err
+		return nil
 	}
 	f := cmd.Flags()
 	f.StringVar(&operatorNamespace, "keda-namespace", "keda", "Namespace of the KEDA operator")
