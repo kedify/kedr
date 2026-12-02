@@ -84,7 +84,23 @@ func scalingCommand() *cobra.Command {
 		if result.Proposed != nil {
 			change = fmt.Sprintf("%s · %d → %d\n", result.Field, result.Config.ActivationItems, *result.Proposed)
 		}
-		_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s/%s · %s (generation %d)\n%s%s\n%s\n", ns, args[0], result.Config.Version, result.Config.Generation, change, result.Reason, result.Next)
+		scope := fmt.Sprintf("ScaledObject %s/%s · generation %d", ns, args[0], result.Config.Generation)
+		if c := result.Config; c.Target != "" {
+			scope += "\nTarget " + c.Target
+			if c.Release != "" {
+				scope += " · revision " + c.Release
+			}
+			if c.Controller != "" {
+				scope += "\n" + c.ControllerKind + " " + c.Controller
+			}
+			if c.Version != "" {
+				scope += " · KEDA " + c.Version
+			}
+		}
+		if result.From > 0 && result.To > 0 {
+			scope += "\nObserved " + time.UnixMilli(result.From).UTC().Format(time.RFC3339) + " – " + time.UnixMilli(result.To).UTC().Format(time.RFC3339)
+		}
+		_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s\n%s%s\n%s\n", scope, change, result.Reason, result.Next)
 		return err
 	}
 	f := cmd.Flags()
