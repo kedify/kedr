@@ -170,13 +170,24 @@ func (l *Loader) List(ctx context.Context, clients Clients) ([]model.Object, err
 				result = append(result, l.fromDaemonSet(clients.Name, &items.Items[i], hpas)...)
 			}
 		}
+		scaledParents := map[string]string{}
+		if l.enabled("ScaledJob") && clients.Dynamic != nil {
+			jobs, e := l.scaledJobs(ctx, clients, namespace, hpas)
+			if e != nil && !isOptionalAPIError(e) {
+				return nil, e
+			}
+			for _, parent := range jobs {
+				scaledParents[parent.UID] = parent.Name
+			}
+			result = append(result, jobs...)
+		}
 		jobs, jobErr := l.jobs(ctx, clients.Typed, namespace)
 		if jobErr != nil && (l.enabled("Job") || l.enabled("GroupedJob")) {
 			return nil, jobErr
 		}
 		if l.enabled("Job") {
 			for i := range jobs {
-				if ref := metav1.GetControllerOf(&jobs[i]); l.enabled("ScaledJob") && clients.Dynamic != nil && ref != nil && ref.Kind == "ScaledJob" && ref.APIVersion == "keda.sh/v1alpha1" {
+				if ref := metav1.GetControllerOf(&jobs[i]); ref != nil && ref.Kind == "ScaledJob" && ref.APIVersion == "keda.sh/v1alpha1" && ref.UID != "" && ref.Name != "" && scaledParents[string(ref.UID)] == ref.Name {
 					if _, selected := jobs[i].Spec.Template.Labels[batchInputLabel]; selected {
 						continue
 					}
@@ -197,13 +208,6 @@ func (l *Loader) List(ctx context.Context, clients Clients) ([]model.Object, err
 			for i := range items.Items {
 				result = append(result, l.fromCronJob(clients.Name, &items.Items[i], hpas)...)
 			}
-		}
-		if l.enabled("ScaledJob") && clients.Dynamic != nil {
-			jobs, e := l.scaledJobs(ctx, clients, namespace, hpas)
-			if e != nil && !isOptionalAPIError(e) {
-				return nil, e
-			}
-			result = append(result, jobs...)
 		}
 		if l.enabled("Rollout") {
 			rollouts, e := l.rollouts(ctx, clients, namespace, hpas)
