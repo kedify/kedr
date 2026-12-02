@@ -50,8 +50,13 @@ func (c *Client) GatherWindow(ctx context.Context, object model.Object, start, e
 				continue
 			}
 			agents[row.Metric["kedify_agent_id"]] = true
-			last := row.Values[len(row.Values)-1]
-			native.Add(row.Metric, int64(math.Round(last.Time*1000)), last.Value)
+			values := row.Values
+			if row.Metric["observation"] != "observed_memory_bytes" {
+				values = values[len(values)-1:]
+			}
+			for _, point := range values {
+				native.Add(row.Metric, int64(math.Round(point.Time*1000)), point.Value)
+			}
 		}
 		if len(agents) > 1 {
 			return result, []string{"AmbiguousBatchCluster"}
