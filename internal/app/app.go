@@ -149,14 +149,18 @@ func Run(ctx context.Context, cfg *config.Config) error {
 				defer func() { <-sem }()
 				started := time.Now()
 				var observationErr error
-				object, observationErr = loader.Observe(groupCtx, state.clients, object)
+				if object.BatchInput == nil {
+					object, observationErr = loader.Observe(groupCtx, state.clients, object)
+				}
 				if observationErr != nil {
 					log.Warnf("identity/inventory lookup failed for %s/%s: %v", object.Namespace, object.Name, observationErr)
 					object.Warnings = append(object.Warnings, "IdentityInventoryCollectionFailed")
 				}
 				inventoryTime := time.Since(started)
 				started = time.Now()
-				object = state.prom.HistoricalPods(groupCtx, object)
+				if object.BatchInput == nil {
+					object = state.prom.HistoricalPods(groupCtx, object)
+				}
 				historyTime := time.Since(started)
 				started = time.Now()
 				metrics, metricWarnings := state.prom.Gather(groupCtx, object)

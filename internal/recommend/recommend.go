@@ -21,7 +21,7 @@ func Scan(object model.Object, raw strategy.Result) model.Scan {
 		recommendation.Info[resource] = value.Info
 		severities = append(severities, rqSeverity, limitSeverity)
 	}
-	return model.Scan{Object: object, Recommended: recommendation, Severity: model.WorstSeverity(severities...), Analysis: raw.Analysis, ReleaseComparisons: raw.ReleaseComparisons, SuppressedResources: raw.SuppressedResources}
+	return model.Scan{Batch: raw.Batch, Object: object, Recommended: recommendation, Severity: model.WorstSeverity(severities...), Analysis: raw.Analysis, ReleaseComparisons: raw.ReleaseComparisons, SuppressedResources: raw.SuppressedResources}
 }
 
 func severity(current, recommended model.MaybeValue, resource model.ResourceType) model.Severity {

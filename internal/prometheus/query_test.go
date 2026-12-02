@@ -128,3 +128,24 @@ func TestMetricBatchesRunConcurrentlyWithinWorkerLimit(t *testing.T) {
 		})
 	}
 }
+
+func TestBatchHistoryWithWarningHolds(t *testing.T) {
+	cfg := config.Default("simple")
+	c, err := New(context.Background(), cfg, "https://prometheus.example", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.http = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		q := r.URL.Query().Get("query")
+		if !strings.Contains(q, `workloadUID="owner"`) || !strings.HasPrefix(q, "kedify_insights_batch_attempt{") {
+			t.Errorf("unexpected query %s", q)
+		}
+		body := `{"status":"success","warnings":["partial response"],"data":{"resultType":"matrix","result":[]}}`
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	input := "small"
+	result, warnings := c.GatherWindow(context.Background(), model.Object{Namespace: "ns", Name: "pages", Kind: "CronJob", UID: "owner", Container: "worker", BatchInput: &input}, time.Unix(1, 0), time.Unix(100, 0))
+	if len(warnings) != 1 || warnings[0] != "BatchHistoryUnavailable" || result.Batch == nil || result.Batch.ProposedRequest != 0 || result.Batch.Input != input {
+		t.Fatalf("partial history: %+v / %v", result.Batch, warnings)
+	}
+}
