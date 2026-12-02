@@ -198,6 +198,9 @@ func (l *Loader) Observe(ctx context.Context, clients Clients, object model.Obje
 		failure := model.PodFailureObservation{PodName: pod.Name, PodUID: string(pod.UID), Release: release,
 			Evicted: pod.Status.Phase == corev1.PodFailed && pod.Status.Reason == "Evicted"}
 		gpuCount, gpuProfile := gpuAllocation(container.Resources.Limits)
+		if hold := podGPUHold(&pod); hold != "" {
+			gpuProfile = hold
+		}
 		p := model.Pod{GPUCount: gpuCount, GPUProfile: gpuProfile, JVMExpected: pod.Annotations["insights.kedify.io/jvm-container"] == object.Container, Name: pod.Name, UID: string(pod.UID), Release: release, CreatedAt: pod.CreationTimestamp.UnixMilli(), Deleted: deleted, Image: container.Image, Allocations: allocations(*container)}
 		// Without applied status, an active resize leaves the current settings unknown.
 		if pod.Status.Resize != "" || slices.ContainsFunc(pod.Status.Conditions, func(c corev1.PodCondition) bool { //nolint:staticcheck // older kubelets expose resize state only here
@@ -295,12 +298,59 @@ func (l *Loader) Observe(ctx context.Context, clients Clients, object model.Obje
 	return object, nil
 }
 
+// A Pod can acquire a DRA-backed extended resource through status alone.
+func podGPUHold(pod *corev1.Pod) string {
+	if len(pod.Spec.ResourceClaims) > 0 || pod.Status.ExtendedResourceClaimStatus != nil {
+		return "dra"
+	}
+	var amd, nvidia bool
+	for _, containers := range [][]corev1.Container{pod.Spec.Containers, pod.Spec.InitContainers} {
+		for _, c := range containers {
+			if len(c.Resources.Claims) > 0 {
+				return "dra"
+			}
+			for name, quantity := range c.Resources.Limits {
+				if quantity.Sign() <= 0 {
+					continue
+				}
+				resource := string(name)
+				amd = amd || resource == "amd.com/gpu" || amdPartitionResource(resource)
+				nvidia = nvidia || resource == "nvidia.com/gpu" || strings.HasPrefix(resource, "nvidia.com/mig-")
+			}
+		}
+	}
+	if amd && nvidia {
+		return "mixed"
+	}
+	return ""
+}
+
+// AMD mixed resource naming encodes both compute and memory partition modes.
+func amdPartitionResource(name string) bool {
+	profile, ok := strings.CutPrefix(name, "amd.com/")
+	if !ok {
+		return false
+	}
+	compute, memory, ok := strings.Cut(profile, "_")
+	if !ok {
+		return false
+	}
+	switch compute {
+	case "spx", "dpx", "tpx", "qpx", "cpx":
+		switch memory {
+		case "nps1", "nps2", "nps4", "nps8":
+			return true
+		}
+	}
+	return false
+}
+
 func gpuAllocation(limits corev1.ResourceList) (float64, string) {
 	var gpuCount float64
 	gpuProfile := ""
 	for name, quantity := range limits {
 		res := string(name)
-		if res == "nvidia.com/gpu" || strings.HasPrefix(res, "nvidia.com/mig-") {
+		if res == "nvidia.com/gpu" || res == "amd.com/gpu" || amdPartitionResource(res) || strings.HasPrefix(res, "nvidia.com/mig-") {
 			gpuCount += quantity.AsApproximateFloat64()
 			if gpuProfile != "" {
 				gpuProfile = "mixed"

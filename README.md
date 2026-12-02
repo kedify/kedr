@@ -496,8 +496,10 @@ dependency license notices when distributing binaries.
 
 ## GPU and JVM observations
 
-Pass `--runtime-guidance` with the Prometheus URL of a configured exporter source. KEDR joins the [normalized inputs](https://github.com/kedify/recommender/tree/42b3f3ba002e29e5083ca88b83dd3741c90ab757/runtimeguidance) to live workload and container identity. The table shows the finding and selected readings. JSON includes each source, Pod UID, device profile, minute maxima, observation coverage, and any missing inputs.
+Pass `--runtime-guidance` with the Prometheus URL of a configured exporter source. KEDR joins the [normalized inputs](https://github.com/kedify/recommender/tree/c158719155305305b4d2525e804afea278a34345/runtimeguidance) to live workload and container identity. The table shows the finding and selected readings. JSON includes each source, Pod UID, device profile, minute maxima, observation coverage, and any missing inputs.
 
-Current whole-device GPU limits are visible with a single live observation. GPU-hours require interval measurements. Add the Pod template annotation `insights.kedify.io/jvm-container: app` for a JVM container named `app` when you want missing exporter data to produce an explicit hold. A configured source can report JVM evidence without the annotation.
+Current whole-device GPU limits are visible with a single live observation. GPU-hours require interval measurements. An attributable AMD exporter can show graphics activity and VRAM use for a whole `amd.com/gpu` allocation. A two-device NVIDIA worker can qualify for an advisory one-device canary when its device, serving, trial and history evidence satisfy the linked policy. KEDR excludes GPU evidence for mixed-vendor Pods and dynamic resource claims.
+
+Add the Pod template annotation `insights.kedify.io/jvm-container: app` for a JVM container named `app` when you want missing exporter data to produce an explicit hold. A configured source can report JVM evidence without the annotation.
 
 A numeric proposal is a canary suggestion for operator review. The [Step 6 fixtures](https://github.com/kedify/examples/tree/d4968ad/test-data/insights-step6) exercise a live JVM and a replayed two-device serving worker.

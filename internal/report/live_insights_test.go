@@ -46,6 +46,12 @@ func TestRuntimeEvidenceShowsSelectedAllocationAndJVMCanary(t *testing.T) {
 			{Signal: "utilization", Device: "GPU-a", Profile: "A100-SXM4-80GB", Unit: "%", Last: 0},
 			{Signal: "framebuffer_used", Device: "GPU-a", Unit: "MiB", Last: 28672},
 		}},
+		{Resource: "gpu", State: "observed", Readings: []rg.Reading{
+			{Signal: "allocation", Last: 1, Profile: "amd.com/gpu"},
+			{Signal: "framebuffer_used", Source: "amd-device-metrics", Unit: "MiB", Last: 2048},
+			{Signal: "framebuffer_total", Source: "amd-device-metrics", Unit: "MiB", Last: 196608},
+		}},
+		{Resource: "gpu", State: "proposal", Original: 2, Proposed: 1, Unit: "devices"},
 		{Resource: "jvm", State: "proposal", Original: 256 << 20, Proposed: 288 << 20, Unit: "bytes", Readings: []rg.Reading{
 			{Signal: "heap_committed", Last: 240 << 20},
 			{Signal: "gc_fraction", Last: 0.08},
@@ -59,7 +65,7 @@ func TestRuntimeEvidenceShowsSelectedAllocationAndJVMCanary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"1 nvidia.com/gpu allocated", "A100-SXM4-80GB 0.0% utilization", "framebuffer used 28672.0 MiB", "heap committed 240.0 MiB", "GC 8.0%", "container limit 256 → 288 MiB"} {
+	for _, want := range []string{"1 nvidia.com/gpu allocated", "A100-SXM4-80GB 0.0% utilization", "framebuffer used 28672.0 MiB", "heap committed 240.0 MiB", "GC 8.0%", "container limit 256 → 288 MiB", "1 amd.com/gpu allocated", "VRAM used 2048.0 MiB", "VRAM capacity 196608.0 MiB", "GPU count 2 → 1"} {
 		if !strings.Contains(output, want) {
 			t.Errorf("missing %q in %q", want, output)
 		}

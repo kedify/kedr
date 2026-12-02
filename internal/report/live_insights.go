@@ -22,13 +22,28 @@ func liveEvidenceNotes(object model.Object, explain bool) string {
 			case "heap_used", "heap_committed", "heap_max", "container_working_set", "container_limit", "nonheap_used", "direct_used":
 				text += fmt.Sprintf(" · %s %.1f MiB", strings.ReplaceAll(r.Signal, "_", " "), r.Last/(1<<20))
 			case "utilization":
-				text += fmt.Sprintf(" · %s %s %.1f%% utilization", r.Device, r.Profile, r.Last)
-			case "framebuffer_used":
-				text += fmt.Sprintf(" · %s %s %.1f %s", r.Device, strings.ReplaceAll(r.Signal, "_", " "), r.Last, r.Unit)
+				measure := "utilization"
+				if r.Source == "amd-device-metrics" {
+					measure = "graphics activity (amd-device-metrics)"
+				}
+				text += fmt.Sprintf(" · %s %s %.1f%% %s", r.Device, r.Profile, r.Last, measure)
+			case "framebuffer_used", "framebuffer_total":
+				name := "framebuffer"
+				if r.Source == "amd-device-metrics" {
+					name = "VRAM"
+				}
+				measure := "used"
+				if r.Signal == "framebuffer_total" {
+					measure = "capacity"
+				}
+				text += fmt.Sprintf(" · %s %s %s %.1f %s", r.Device, name, measure, r.Last, r.Unit)
 			}
 		}
 		if f.State == "proposal" && f.Unit == "bytes" {
 			text += fmt.Sprintf(" · container limit %g → %g MiB", f.Original/(1<<20), f.Proposed/(1<<20))
+		}
+		if f.State == "proposal" && f.Unit == "devices" {
+			text += fmt.Sprintf(" · GPU count %g → %g", f.Original, f.Proposed)
 		}
 		if f.ResourceHours != nil {
 			text += fmt.Sprintf(" · %.2f GPU-hours observed", *f.ResourceHours)

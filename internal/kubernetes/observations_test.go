@@ -323,3 +323,50 @@ func TestPendingResizeWithoutAppliedStatusDoesNotIntroduceCap(t *testing.T) {
 		t.Fatalf("pending applied limit became known-unset: %+v", c.CPU.CurrentLimit)
 	}
 }
+
+func TestGPUAllocation(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		limits  corev1.ResourceList
+		count   float64
+		profile string
+	}{
+		{"AMD partition", corev1.ResourceList{"amd.com/cpx_nps4": resource.MustParse("2")}, 2, "amd.com/cpx_nps4"},
+		{"unknown AMD resource", corev1.ResourceList{"amd.com/cpx_unknown": resource.MustParse("1")}, 0, ""},
+		{"AMD whole device", corev1.ResourceList{"amd.com/gpu": resource.MustParse("1")}, 1, "amd.com/gpu"},
+		{"NVIDIA whole devices", corev1.ResourceList{"nvidia.com/gpu": resource.MustParse("2")}, 2, "nvidia.com/gpu"},
+		{"mixed vendors", corev1.ResourceList{"nvidia.com/gpu": resource.MustParse("1"), "amd.com/gpu": resource.MustParse("1")}, 2, "mixed"},
+		{"unrelated extended resource", corev1.ResourceList{"example.org/fpga": resource.MustParse("1")}, 0, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			count, profile := gpuAllocation(tc.limits)
+			if count != tc.count || profile != tc.profile {
+				t.Fatalf("got %g %q; want %g %q", count, profile, tc.count, tc.profile)
+			}
+		})
+	}
+}
+
+func TestPodGPUHold(t *testing.T) {
+	nvidia := corev1.Container{Resources: corev1.ResourceRequirements{Limits: corev1.ResourceList{"nvidia.com/gpu": resource.MustParse("2")}}}
+	amd := corev1.Container{Resources: corev1.ResourceRequirements{Limits: corev1.ResourceList{"amd.com/gpu": resource.MustParse("1")}}}
+	claim := corev1.Container{Resources: corev1.ResourceRequirements{Claims: []corev1.ResourceClaim{{Name: "device"}}}}
+	for _, tc := range []struct {
+		name string
+		pod  corev1.Pod
+		want string
+	}{
+		{"plain", corev1.Pod{Spec: corev1.PodSpec{Containers: []corev1.Container{nvidia}}}, ""},
+		{"mixed sibling", corev1.Pod{Spec: corev1.PodSpec{Containers: []corev1.Container{nvidia, amd}}}, "mixed"},
+		{"mixed init", corev1.Pod{Spec: corev1.PodSpec{Containers: []corev1.Container{nvidia}, InitContainers: []corev1.Container{amd}}}, "mixed"},
+		{"status only", corev1.Pod{Spec: corev1.PodSpec{Containers: []corev1.Container{nvidia}}, Status: corev1.PodStatus{ExtendedResourceClaimStatus: &corev1.PodExtendedResourceClaimStatus{ResourceClaimName: "claim"}}}, "dra"},
+		{"init claim", corev1.Pod{Spec: corev1.PodSpec{InitContainers: []corev1.Container{claim}}}, "dra"},
+		{"pod claim", corev1.Pod{Spec: corev1.PodSpec{ResourceClaims: []corev1.PodResourceClaim{{Name: "claim"}}}}, "dra"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := podGPUHold(&tc.pod); got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

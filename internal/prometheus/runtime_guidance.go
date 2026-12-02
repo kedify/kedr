@@ -67,6 +67,9 @@ func (c *Client) RuntimeGuidance(ctx context.Context, o model.Object, metrics st
 		if !ok || s.Namespace != o.Namespace || s.Container != o.Container || (s.WorkloadUID != "" && s.WorkloadUID != o.UID) || (s.Revision != "" && s.Revision != o.Release) {
 			continue
 		}
+		if gpuEvidenceHeld(pod) && !isJVMRuntimeInput(s) {
+			continue
+		}
 		for _, p := range row.Values {
 			s.Values = append(s.Values, analysis.Sample{Timestamp: int64(math.Round(p.Time * 1000)), Value: p.Value})
 		}
@@ -89,7 +92,7 @@ func (c *Client) RuntimeGuidance(ctx context.Context, o model.Object, metrics st
 		add := func(signal, profile string, value float64) {
 			streams = append(streams, rg.Series{PodUID: uid, Namespace: o.Namespace, Container: o.Container, WorkloadUID: o.UID, Revision: o.Release, Signal: signal, Source: "kubernetes", Profile: profile, Values: []analysis.Sample{{Timestamp: o.ObservedAt, Value: value}}})
 		}
-		if pod.GPUCount > 0 && !allocated[uid] {
+		if pod.GPUCount > 0 && !allocated[uid] && !gpuEvidenceHeld(pod) {
 			add("allocation", pod.GPUProfile, pod.GPUCount)
 		}
 		if pod.JVMExpected && !marked[uid] {
@@ -97,4 +100,12 @@ func (c *Client) RuntimeGuidance(ctx context.Context, o model.Object, metrics st
 		}
 	}
 	return rg.Analyze(scope, streams), queryErr
+}
+
+func gpuEvidenceHeld(pod model.Pod) bool {
+	return pod.GPUProfile == "mixed" || pod.GPUProfile == "dra"
+}
+
+func isJVMRuntimeInput(s rg.Series) bool {
+	return s.Source == "jvm-exporter" || s.Source == "cgroup" || (s.Source == "kubernetes" && s.Signal == "jvm_expected")
 }
