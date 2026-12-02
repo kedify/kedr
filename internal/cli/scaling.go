@@ -60,13 +60,19 @@ func scalingCommand() *cobra.Command {
 			ctx, cancel := context.WithTimeout(cmd.Context(), 15*time.Second)
 			samples, err := scaling.Collect(ctx, read, ns, args[0], operatorNamespace, time.Now)
 			cancel()
-			if err != nil {
+			switch {
+			case err != nil && (duration == 0 || len(history.Samples) == 0 || cmd.Context().Err() != nil):
 				return err
-			}
-			if len(samples) != 1 {
+			case err != nil:
+				// A failed pass breaks continuity. A later successful read may
+				// start a new window; the last failed pass yields a hold.
+				const issue = "Scoped ScaledObject inventory could not be read"
+				history.Append(scaling.Snapshot{Config: history.Config, Sample: scaling.Sample{At: time.Now().UnixMilli(), ControllerIssue: issue, Issue: issue}})
+			case len(samples) != 1:
 				return fmt.Errorf("scoped ScaledObject %s/%s is missing or excluded", ns, args[0])
+			default:
+				history.Append(samples[0])
 			}
-			history.Append(samples[0])
 			if time.Now().Add(interval).After(end) {
 				break
 			}
