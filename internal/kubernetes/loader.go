@@ -176,7 +176,7 @@ func (l *Loader) List(ctx context.Context, clients Clients) ([]model.Object, err
 		}
 		if l.enabled("Job") {
 			for i := range jobs {
-				if ref := metav1.GetControllerOf(&jobs[i]); ref != nil && ref.Kind == "ScaledJob" && ref.APIVersion == "keda.sh/v1alpha1" {
+				if ref := metav1.GetControllerOf(&jobs[i]); l.enabled("ScaledJob") && clients.Dynamic != nil && ref != nil && ref.Kind == "ScaledJob" && ref.APIVersion == "keda.sh/v1alpha1" {
 					if _, selected := jobs[i].Spec.Template.Labels[batchInputLabel]; selected {
 						continue
 					}
@@ -447,7 +447,7 @@ const batchInputLabel = "insights.kedify.io/batch-input"
 func (l *Loader) fromJob(c *string, x *batchv1.Job, kind string, h map[hpaKey]*model.HPA) []model.Object {
 	out := l.objects(c, x.ObjectMeta, kind, selectorString(x.Spec.Selector), x.Spec.Template.Spec.Containers, h)
 	for i := range out {
-		if input, ok := x.Spec.Template.Labels[batchInputLabel]; ok {
+		if input, ok := x.Spec.Template.Labels[batchInputLabel]; kind == "Job" && ok {
 			out[i].BatchInput = &input
 		}
 		out[i].Release = "template:" + templateHash(x.Spec.Template)
