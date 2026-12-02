@@ -300,27 +300,34 @@ func (l *Loader) Observe(ctx context.Context, clients Clients, object model.Obje
 
 // A Pod can acquire a DRA-backed extended resource through status alone.
 func podGPUHold(pod *corev1.Pod) string {
-	if len(pod.Spec.ResourceClaims) > 0 || pod.Status.ExtendedResourceClaimStatus != nil {
+	if len(pod.Spec.ResourceClaims) > 0 || len(pod.Status.ResourceClaimStatuses) > 0 || pod.Status.ExtendedResourceClaimStatus != nil {
 		return "dra"
 	}
-	var amd, nvidia bool
+	// Inspect every extended request and limit, including init containers. Device
+	// plugin names alone cannot prove a whole-device scope when other resources coexist.
+	var first corev1.ResourceName
 	for _, containers := range [][]corev1.Container{pod.Spec.Containers, pod.Spec.InitContainers} {
 		for _, c := range containers {
 			if len(c.Resources.Claims) > 0 {
 				return "dra"
 			}
-			for name, quantity := range c.Resources.Limits {
-				if quantity.Sign() <= 0 {
-					continue
+			for _, resources := range []corev1.ResourceList{c.Resources.Requests, c.Resources.Limits} {
+				for name, quantity := range resources {
+					if !strings.Contains(string(name), "/") || quantity.Sign() <= 0 {
+						continue
+					}
+					if (first != "" && name != first) || quantity.CmpInt64(quantity.Value()) != 0 {
+						return "mixed"
+					}
+					first = name
 				}
-				resource := string(name)
-				amd = amd || resource == "amd.com/gpu" || amdPartitionResource(resource)
-				nvidia = nvidia || resource == "nvidia.com/gpu" || strings.HasPrefix(resource, "nvidia.com/mig-")
+			}
+			for name, request := range c.Resources.Requests {
+				if isGPUResource(string(name)) && request.Sign() > 0 && request.Cmp(c.Resources.Limits[name]) != 0 {
+					return "mixed"
+				}
 			}
 		}
-	}
-	if amd && nvidia {
-		return "mixed"
 	}
 	return ""
 }
@@ -345,12 +352,16 @@ func amdPartitionResource(name string) bool {
 	return false
 }
 
+func isGPUResource(name string) bool {
+	return name == "nvidia.com/gpu" || name == "amd.com/gpu" || amdPartitionResource(name) || strings.HasPrefix(name, "nvidia.com/mig-")
+}
+
 func gpuAllocation(limits corev1.ResourceList) (float64, string) {
 	var gpuCount float64
 	gpuProfile := ""
 	for name, quantity := range limits {
 		res := string(name)
-		if res == "nvidia.com/gpu" || res == "amd.com/gpu" || amdPartitionResource(res) || strings.HasPrefix(res, "nvidia.com/mig-") {
+		if quantity.Sign() > 0 && isGPUResource(res) {
 			gpuCount += quantity.AsApproximateFloat64()
 			if gpuProfile != "" {
 				gpuProfile = "mixed"

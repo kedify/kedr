@@ -496,9 +496,9 @@ dependency license notices when distributing binaries.
 
 ## GPU and JVM observations
 
-Pass `--runtime-guidance` with the Prometheus URL of a configured exporter source. KEDR joins the [normalized inputs](https://github.com/kedify/recommender/tree/c158719155305305b4d2525e804afea278a34345/runtimeguidance) to live workload and container identity. The table shows the finding and selected readings. JSON includes each source, Pod UID, device profile, minute maxima, observation coverage, and any missing inputs.
+Pass `--runtime-guidance` with the Prometheus URL of a configured exporter source. KEDR joins the [normalized inputs](https://github.com/kedify/recommender/tree/f7bd8da336c3e4448f8a477cba19f1372d08aefc/runtimeguidance) to live workload and container identity. The table shows the finding and selected readings. JSON includes each source, Pod UID, device profile, minute maxima, observation coverage, and any missing inputs.
 
-Current whole-device GPU limits are visible with a single live observation. GPU-hours require interval measurements. An attributable AMD exporter can show graphics activity and VRAM use for a whole `amd.com/gpu` allocation. A two-device NVIDIA worker can qualify for an advisory one-device canary when its device, serving, trial and history evidence satisfy the linked policy. KEDR excludes GPU evidence for mixed-vendor Pods and dynamic resource claims.
+Current whole-device GPU limits are visible with a single live observation. GPU-hours require interval measurements. An attributable AMD exporter can show graphics activity and VRAM use for a whole `amd.com/gpu` allocation. A two-device NVIDIA worker can qualify for an advisory one-device canary when its device, serving, trial and history evidence satisfy the linked policy. KEDR verifies dedicated NVIDIA eligibility against the current Pod’s regular and init containers, extended resource requests and limits, and resource claims. A Prometheus label cannot supply this check.
 
 Add the Pod template annotation `insights.kedify.io/jvm-container: app` for a JVM container named `app` when you want missing exporter data to produce an explicit hold. A configured source can report JVM evidence without the annotation.
 

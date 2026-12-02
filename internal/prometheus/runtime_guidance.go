@@ -63,11 +63,13 @@ func (c *Client) RuntimeGuidance(ctx context.Context, o model.Object, metrics st
 	marked := map[string]bool{}
 	for _, row := range rows {
 		s := rg.FromLabels(func(k string) string { return row.Metric[k] })
+		// The dedicated inventory marker comes from this live Kubernetes read.
+		s.GPUInventory = ""
 		pod, ok := pods[s.PodUID]
 		if !ok || s.Namespace != o.Namespace || s.Container != o.Container || (s.WorkloadUID != "" && s.WorkloadUID != o.UID) || (s.Revision != "" && s.Revision != o.Release) {
 			continue
 		}
-		if gpuEvidenceHeld(pod) && !isJVMRuntimeInput(s) {
+		if (gpuEvidenceHeld(pod) || pod.GPUCount <= 0) && !isJVMRuntimeInput(s) {
 			continue
 		}
 		for _, p := range row.Values {
@@ -81,6 +83,8 @@ func (c *Client) RuntimeGuidance(ctx context.Context, o model.Object, metrics st
 			allocated[s.PodUID] = true
 			if s.Profile != pod.GPUProfile || pod.GPUCount <= 0 || s.Values[len(s.Values)-1].Value != pod.GPUCount {
 				scope.Complete = false
+			} else if pod.GPUProfile == "nvidia.com/gpu" {
+				s.GPUInventory = rg.DedicatedGPUInventory
 			}
 		}
 		if s.Signal == "jvm_expected" && s.Source == "kubernetes" {
@@ -90,7 +94,11 @@ func (c *Client) RuntimeGuidance(ctx context.Context, o model.Object, metrics st
 	}
 	for uid, pod := range pods {
 		add := func(signal, profile string, value float64) {
-			streams = append(streams, rg.Series{PodUID: uid, Namespace: o.Namespace, Container: o.Container, WorkloadUID: o.UID, Revision: o.Release, Signal: signal, Source: "kubernetes", Profile: profile, Values: []analysis.Sample{{Timestamp: o.ObservedAt, Value: value}}})
+			s := rg.Series{PodUID: uid, Namespace: o.Namespace, Container: o.Container, WorkloadUID: o.UID, Revision: o.Release, Signal: signal, Source: "kubernetes", Profile: profile, Values: []analysis.Sample{{Timestamp: o.ObservedAt, Value: value}}}
+			if signal == "allocation" && profile == "nvidia.com/gpu" {
+				s.GPUInventory = rg.DedicatedGPUInventory
+			}
+			streams = append(streams, s)
 		}
 		if pod.GPUCount > 0 && !allocated[uid] && !gpuEvidenceHeld(pod) {
 			add("allocation", pod.GPUProfile, pod.GPUCount)

@@ -356,6 +356,12 @@ func TestPodGPUHold(t *testing.T) {
 		pod  corev1.Pod
 		want string
 	}{
+		{"shared GPU", corev1.Pod{Spec: corev1.PodSpec{Containers: []corev1.Container{nvidia}, InitContainers: []corev1.Container{{Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{"nvidia.com/gpu.shared": resource.MustParse("1")}}}}}}, "mixed"},
+		{"AMD partition alongside whole", corev1.Pod{Spec: corev1.PodSpec{Containers: []corev1.Container{amd, {Resources: corev1.ResourceRequirements{Limits: corev1.ResourceList{"amd.com/cpx_nps4": resource.MustParse("1")}}}}}}, "mixed"},
+		{"third vendor", corev1.Pod{Spec: corev1.PodSpec{Containers: []corev1.Container{nvidia, {Resources: corev1.ResourceRequirements{Limits: corev1.ResourceList{"vendor.test/accelerator": resource.MustParse("1")}}}}}}, "mixed"},
+		{"fractional GPU", corev1.Pod{Spec: corev1.PodSpec{Containers: []corev1.Container{{Resources: corev1.ResourceRequirements{Limits: corev1.ResourceList{"nvidia.com/gpu": resource.MustParse("1.5")}}}}}}, "mixed"},
+		{"unequal GPU request and limit", corev1.Pod{Spec: corev1.PodSpec{Containers: []corev1.Container{{Resources: corev1.ResourceRequirements{Limits: nvidia.Resources.Limits, Requests: corev1.ResourceList{"nvidia.com/gpu": resource.MustParse("1")}}}}}}, "mixed"},
+		{"status resource claim", corev1.Pod{Spec: corev1.PodSpec{Containers: []corev1.Container{nvidia}}, Status: corev1.PodStatus{ResourceClaimStatuses: []corev1.PodResourceClaimStatus{{Name: "claim"}}}}, "dra"},
 		{"plain", corev1.Pod{Spec: corev1.PodSpec{Containers: []corev1.Container{nvidia}}}, ""},
 		{"mixed sibling", corev1.Pod{Spec: corev1.PodSpec{Containers: []corev1.Container{nvidia, amd}}}, "mixed"},
 		{"mixed init", corev1.Pod{Spec: corev1.PodSpec{Containers: []corev1.Container{nvidia}, InitContainers: []corev1.Container{amd}}}, "mixed"},
