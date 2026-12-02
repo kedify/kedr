@@ -15,11 +15,20 @@ func liveEvidenceNotes(object model.Object, explain bool) string {
 		text := strings.ToUpper(f.Resource) + " · " + f.State + " · " + f.Summary
 		for _, r := range f.Readings {
 			switch r.Signal {
-			case "heap_used", "heap_max", "container_limit":
+			case "allocation":
+				text += fmt.Sprintf(" · %g %s allocated", r.Last, r.Profile)
+			case "gc_fraction":
+				text += fmt.Sprintf(" · GC %.1f%%", 100*r.Last)
+			case "heap_used", "heap_committed", "heap_max", "container_working_set", "container_limit", "nonheap_used", "direct_used":
 				text += fmt.Sprintf(" · %s %.1f MiB", strings.ReplaceAll(r.Signal, "_", " "), r.Last/(1<<20))
-			case "framebuffer_used", "utilization":
+			case "utilization":
+				text += fmt.Sprintf(" · %s %s %.1f%% utilization", r.Device, r.Profile, r.Last)
+			case "framebuffer_used":
 				text += fmt.Sprintf(" · %s %s %.1f %s", r.Device, strings.ReplaceAll(r.Signal, "_", " "), r.Last, r.Unit)
 			}
+		}
+		if f.State == "proposal" && f.Unit == "bytes" {
+			text += fmt.Sprintf(" · container limit %g → %g MiB", f.Original/(1<<20), f.Proposed/(1<<20))
 		}
 		if f.ResourceHours != nil {
 			text += fmt.Sprintf(" · %.2f GPU-hours observed", *f.ResourceHours)

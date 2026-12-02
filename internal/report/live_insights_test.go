@@ -5,7 +5,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kedify/kedr/internal/config"
 	"github.com/kedify/kedr/internal/model"
+	rg "github.com/kedify/recommender/runtimeguidance"
 )
 
 func TestLiveEvidenceIsVisibleAndExcludedFromSavedScan(t *testing.T) {
@@ -34,5 +36,32 @@ func TestLiveEvidenceIsVisibleAndExcludedFromSavedScan(t *testing.T) {
 	}
 	if strings.Contains(string(saved), "-live") {
 		t.Fatalf("live evidence leaked into persisted scan: %s", saved)
+	}
+}
+
+func TestRuntimeEvidenceShowsSelectedAllocationAndJVMCanary(t *testing.T) {
+	object := model.Object{RuntimeGuidance: []rg.Finding{
+		{Resource: "gpu", State: "held", Summary: "Idle compute still holds framebuffer memory", Readings: []rg.Reading{
+			{Signal: "allocation", Last: 1, Profile: "nvidia.com/gpu"},
+			{Signal: "utilization", Device: "GPU-a", Profile: "A100-SXM4-80GB", Unit: "%", Last: 0},
+			{Signal: "framebuffer_used", Device: "GPU-a", Unit: "MiB", Last: 28672},
+		}},
+		{Resource: "jvm", State: "proposal", Original: 256 << 20, Proposed: 288 << 20, Unit: "bytes", Readings: []rg.Reading{
+			{Signal: "heap_committed", Last: 240 << 20},
+			{Signal: "gc_fraction", Last: 0.08},
+		}},
+	}}
+	cfg := config.Default("simple")
+	cfg.RuntimeGuidance = true
+	saved := fixture()
+	saved.Scans[0].Object.RuntimeGuidance = object.RuntimeGuidance
+	output, err := RenderFile(saved, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"1 nvidia.com/gpu allocated", "A100-SXM4-80GB 0.0% utilization", "framebuffer used 28672.0 MiB", "heap committed 240.0 MiB", "GC 8.0%", "container limit 256 → 288 MiB"} {
+		if !strings.Contains(output, want) {
+			t.Errorf("missing %q in %q", want, output)
+		}
 	}
 }

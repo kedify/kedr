@@ -165,7 +165,7 @@ func Run(ctx context.Context, cfg *config.Config) error {
 					object.RuntimeGuidance = findings
 					if err != nil {
 						object.Warnings = append(object.Warnings, "RuntimeEvidenceUnavailable")
-						log.Debugf("Runtime evidence for %s/%s/%s: %v", object.Namespace, object.Name, object.Container, err)
+						log.Warnf("Runtime evidence for %s/%s/%s: %v", object.Namespace, object.Name, object.Container, err)
 					}
 				}
 				metricsTime := time.Since(started)
