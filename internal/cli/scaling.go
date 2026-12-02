@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"time"
 
 	"github.com/kedify/kedr/internal/config"
@@ -84,20 +85,7 @@ func scalingCommand() *cobra.Command {
 		}
 		findings := scaling.Findings(history, time.Now())
 		if jsonOutput {
-			// Preserve the original single-decision Redis fields for existing clients.
-			legacy := scaling.Result{Config: history.Config, Reason: "No supported finding in the observed window."}
-			if len(findings) > 0 {
-				legacy = findings[0]
-			}
-			for _, f := range findings {
-				if f.Setting == "redis-activation" {
-					legacy = f
-				}
-			}
-			return json.NewEncoder(cmd.OutOrStdout()).Encode(struct {
-				scaling.Result
-				Findings []scaling.Result `json:"findings"`
-			}{legacy, findings})
+			return writeScalingReport(cmd.OutOrStdout(), findings)
 		}
 		if len(findings) == 0 {
 			_, err = fmt.Fprintln(cmd.OutOrStdout(), "No supported finding in the observed window.")
@@ -142,4 +130,22 @@ func scalingCommand() *cobra.Command {
 	f.DurationVar(&interval, "interval", 10*time.Second, "Interval between reads")
 	f.BoolVar(&jsonOutput, "json", false, "Print the decision and measured evidence as JSON")
 	return cmd
+}
+
+// Keep the original top-level fields specific to the Redis activation extension.
+func writeScalingReport(w io.Writer, findings []scaling.Result) error {
+	var legacy *scaling.Result
+	for i := range findings {
+		if findings[i].Setting == "redis-activation" {
+			legacy = &findings[i]
+			break
+		}
+	}
+	if findings == nil {
+		findings = []scaling.Result{}
+	}
+	return json.NewEncoder(w).Encode(struct {
+		*scaling.Result
+		Findings []scaling.Result `json:"findings"`
+	}{legacy, findings})
 }
