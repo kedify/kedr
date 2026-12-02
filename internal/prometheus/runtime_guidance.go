@@ -71,6 +71,10 @@ func (c *Client) RuntimeGuidance(ctx context.Context, o model.Object, metrics st
 			s.Values = append(s.Values, analysis.Sample{Timestamp: int64(math.Round(p.Time * 1000)), Value: p.Value})
 		}
 		if s.Signal == "allocation" && s.Source == "kubernetes" && len(s.Values) > 0 {
+			if s.Values[len(s.Values)-1].Timestamp < scope.At-rg.Window.Milliseconds() {
+				// A lookbehind-only series supplies no allocation inside the finding window.
+				continue
+			}
 			allocated[s.PodUID] = true
 			if s.Profile != pod.GPUProfile || pod.GPUCount <= 0 || s.Values[len(s.Values)-1].Value != pod.GPUCount {
 				scope.Complete = false

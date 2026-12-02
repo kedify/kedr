@@ -12,7 +12,7 @@ require (
 	github.com/charmbracelet/colorprofile v0.4.3
 	github.com/charmbracelet/x/ansi v0.11.7
 	github.com/charmbracelet/x/term v0.2.2
-	github.com/kedify/recommender v0.3.1-0.20261202063728-fe4f471b5135
+	github.com/kedify/recommender v0.3.1-0.20261202071344-42b3f3ba002e
 	github.com/muesli/cancelreader v0.2.2
 	github.com/prometheus/prometheus v0.311.3
 	github.com/spf13/cobra v1.10.2
