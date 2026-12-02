@@ -60,6 +60,11 @@ func (c *Client) GatherWindow(ctx context.Context, object model.Object, start, e
 			if review.Target != target {
 				continue
 			}
+			limit := object.Allocations.Limits[model.Memory]
+			if review.ProposedRequest > 0 && (!limit.Set || limit.Unknown || float64(review.ProposedRequest) >= limit.Value) {
+				review.ProposedRequest = 0
+				review.Reason = "Hold until the live memory limit supports the proposed request."
+			}
 			if review.Input != *object.BatchInput || review.OwnerGeneration != object.Generation || float64(review.CurrentRequest) != object.Allocations.Requests[model.Memory].Value {
 				review.ProposedRequest = 0
 				review.Reason = "Hold until the collector confirms the live workload generation and template."
