@@ -10,6 +10,7 @@ import (
 
 	"github.com/kedify/recommender/analysis"
 	"github.com/kedify/recommender/runtimeguidance"
+	"github.com/kedify/recommender/batch"
 )
 
 type ResourceType string
@@ -171,6 +172,7 @@ type PodFailureObservation struct {
 
 type Object struct {
 	RuntimeGuidance []runtimeguidance.Finding           `json:"runtimeGuidance,omitempty" yaml:"runtimeGuidance,omitempty"`
+	BatchInput      *string                             `json:"batchInput,omitempty" yaml:"batchInput,omitempty"`
 	LivePodFailures []PodFailureObservation             `json:"-" yaml:"-"`
 	Classification  *analysis.ClassificationObservation `json:"-" yaml:"-"`
 	Cluster         *string                             `json:"cluster" yaml:"cluster"`
@@ -244,6 +246,7 @@ type Recommendation struct {
 }
 
 type Scan struct {
+	Batch               *batch.Review           `json:"batch,omitempty" yaml:"batch,omitempty"`
 	Object              Object                  `json:"object" yaml:"object"`
 	Recommended         Recommendation          `json:"recommended" yaml:"recommended"`
 	Severity            Severity                `json:"severity" yaml:"severity"`

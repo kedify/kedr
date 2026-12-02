@@ -51,7 +51,7 @@ func TestStandalonePodDiscovery(t *testing.T) {
 			if err := cfg.Validate(); err != nil {
 				t.Fatal(err)
 			}
-			clients := Clients{Typed: fake.NewSimpleClientset(objects...), Dynamic: dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{rolloutGVR: "RolloutList"})}
+			clients := Clients{Typed: fake.NewSimpleClientset(objects...), Dynamic: dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{scaledJobGVR: "ScaledJobList", rolloutGVR: "RolloutList"})}
 			got, err := NewLoader(cfg).List(context.Background(), clients)
 			if err != nil {
 				t.Fatal(err)
