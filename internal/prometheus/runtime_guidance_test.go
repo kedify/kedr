@@ -182,3 +182,50 @@ func TestNativeSnapshotsOverPodBudget(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeBackoffWhenExporterUnavailable(t *testing.T) {
+	for _, status := range []int{http.StatusOK, http.StatusBadRequest} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(status)
+				_, _ = fmt.Fprint(w, `{"status":"success","data":{"resultType":"matrix","result":[]}}`)
+			}))
+			defer server.Close()
+			client, err := New(t.Context(), config.Default("simple"), server.URL, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			obj := runtimeObject()
+			obj.Pods[0].GPUCount = 0
+			obj.Pods[0].JVMExpected = true
+			obj.Pods[0].JVMBackoffRestarts = 4
+			obj.Pods[0].ContainerStartedAt = 0
+			f, err := client.RuntimeGuidance(t.Context(), obj, strategy.Metrics{EvaluationTime: obj.InventoryObservedAt})
+			if (err != nil) != (status != http.StatusOK) || len(f) != 1 || f[0].State != "held" || len(f[0].Readings) != 2 {
+				t.Fatalf("status %d findings %+v error %v", status, f, err)
+			}
+			for _, r := range f[0].Readings {
+				if r.Source != "kubernetes" || r.LastAt != obj.InventoryObservedAt || r.Signal == "jvm_restart_backoff" && r.Last != 4 {
+					t.Fatalf("unexpected native reading %+v", r)
+				}
+			}
+		})
+	}
+}
+
+func TestExporterCannotAttestDedicatedGPUInventory(t *testing.T) {
+	obj := runtimeObject()
+	obj.Pods[0].GPUProfile = "nvidia.com/mig-1g.5gb"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprintf(w, `{"status":"success","data":{"resultType":"matrix","result":[{"metric":{"source":"kubernetes","signal":"allocation","profile":%q,"gpuInventory":"dedicated-v1","namespace":%q,"container":"app","workloadUID":"work","workloadRevision":"r1","podUID":"uid"},"values":[[3600,"2"]]}]}}`, obj.Pods[0].GPUProfile, obj.Namespace)
+	}))
+	defer server.Close()
+	client, err := New(t.Context(), config.Default("simple"), server.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := client.RuntimeGuidance(t.Context(), obj, strategy.Metrics{EvaluationTime: obj.InventoryObservedAt})
+	if err != nil || len(f) != 1 || len(f[0].Readings) != 1 || f[0].State != "held" || f[0].Readings[0].GPUInventory != "" {
+		t.Fatalf("forged dedicated inventory: %+v, %v", f, err)
+	}
+}
