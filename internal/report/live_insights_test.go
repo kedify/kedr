@@ -90,3 +90,12 @@ func TestGCPercentKeepsSmallRecordedPauses(t *testing.T) {
 		}
 	}
 }
+
+func TestFullWindowJVMConfidenceNamesLimitingSignal(t *testing.T) {
+	f := rg.Finding{Resource: "jvm", State: "proposal", Original: 256 << 20, Proposed: 288 << 20, Unit: "bytes",
+		TrialConfidence: &rg.TrialConfidence{Score: 95, Coverage: 1, LimitingSignal: "heap_max"}}
+	notes := liveEvidenceNotes(model.Object{RuntimeGuidance: []rg.Finding{f}}, false)
+	if !strings.Contains(notes, "trial confidence 95% · heap max coverage 100.0%") {
+		t.Fatal(notes)
+	}
+}

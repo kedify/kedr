@@ -81,16 +81,14 @@ func (c *Client) RuntimeGuidance(ctx context.Context, o model.Object, metrics st
 		for _, p := range row.Values {
 			s.Values = append(s.Values, analysis.Sample{Timestamp: int64(math.Round(p.Time * 1000)), Value: p.Value})
 		}
-		if s.Signal == "allocation" && s.Source == "kubernetes" && len(s.Values) > 0 {
-			if s.Values[len(s.Values)-1].Timestamp < max(pod.ContainerStartedAt, scope.At-rg.Window.Milliseconds()) {
-				// A lookbehind-only series supplies no allocation inside the finding window.
-				continue
-			}
-			allocated[s.PodUID] = true
-			if s.Profile != pod.GPUProfile || s.Values[len(s.Values)-1].Value != pod.GPUCount {
-				scope.GPUAllocationConflict = true
-			} else if pod.GPUProfile == "nvidia.com/gpu" {
-				s.GPUInventory = rg.DedicatedGPUInventory
+		if s.Signal == "allocation" && s.Source == "kubernetes" {
+			if last, current := scope.LatestWindowSample(s.Values, pod.ContainerStartedAt); current {
+				allocated[s.PodUID] = true
+				if s.Profile != pod.GPUProfile || last.Value != pod.GPUCount {
+					scope.GPUAllocationConflict = true
+				} else if pod.GPUProfile == "nvidia.com/gpu" {
+					s.GPUInventory = rg.DedicatedGPUInventory
+				}
 			}
 		}
 		streams = append(streams, s)

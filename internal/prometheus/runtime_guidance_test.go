@@ -286,3 +286,32 @@ func TestExporterCannotAttestDedicatedGPUInventory(t *testing.T) {
 		t.Fatalf("forged dedicated inventory: %+v, %v", f, err)
 	}
 }
+
+func TestGPUAllocationBeforeReleaseBoundary(t *testing.T) {
+	obj := runtimeObject()
+	obj.RolloutBoundaryVerified, obj.ReleaseStartedAt = true, 3_570_000
+	for _, ts := range []int64{3569, 3570} {
+		t.Run(strconv.FormatInt(ts, 10), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = fmt.Fprintf(w, `{"status":"success","data":{"resultType":"matrix","result":[{"metric":{"signal":"allocation","source":"kubernetes","podUID":"uid","namespace":"insights-step6-mixed","container":"app","profile":"nvidia.com/gpu"},"values":[[%d,"42"]]}]}}`, ts)
+			}))
+			defer server.Close()
+			client, err := New(t.Context(), config.Default("simple"), server.URL, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			findings, err := client.RuntimeGuidance(t.Context(), obj, strategy.Metrics{EvaluationTime: obj.ObservedAt})
+			if err != nil || len(findings) != 1 {
+				t.Fatalf("findings: %+v, %v", findings, err)
+			}
+			f := findings[0]
+			conflict := slices.Contains(f.Missing, "GPU allocation consistent with current Pod inventory")
+			if conflict != (ts*1000 >= obj.ReleaseStartedAt) {
+				t.Fatalf("allocation conflict at %d: %s (%v)", ts, f.Summary, f.Missing)
+			}
+			if !conflict && (len(f.Readings) != 1 || f.Readings[0].Last != 2 || f.Readings[0].LastAt != obj.InventoryObservedAt) {
+				t.Fatalf("expected live native allocation: %+v", f.Readings)
+			}
+		})
+	}
+}
