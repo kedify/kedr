@@ -1,10 +1,12 @@
 package prometheus
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -55,6 +57,127 @@ func TestWaitingJVMIgnoresPreviousLifetime(t *testing.T) {
 		for _, r := range findings[0].Readings {
 			if r.Source != "kubernetes" || (r.Signal == "jvm_restart_backoff" && (r.Last != 3 || r.Samples != 1)) {
 				t.Fatalf("unexpected status: %+v", r)
+			}
+		}
+	}
+}
+
+func runtimeObject() model.Object {
+	const at = 3600000
+	allocations := model.EmptyAllocations()
+	allocations.Limits[model.Memory] = model.Number(256 << 20)
+	pod := model.Pod{UID: "uid", Name: "pod", Release: "r1", ContainerStartedAt: 1, GPUCount: 2, GPUProfile: "nvidia.com/gpu", Allocations: allocations}
+	return model.Object{Namespace: "insights-step6-mixed", Kind: "Deployment", Name: "worker", UID: "work", Container: "app", Release: "r1", ObservedAt: at, InventoryAvailable: true, InventoryObservedAt: at, Allocations: allocations, Pods: []model.Pod{pod}}
+}
+
+func TestIndependentRuntimeEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name, profile    string
+		recorded         float64
+		missingGC        bool
+		wantGPU, wantJVM string
+	}{
+		{"unmarked running exporter", "nvidia.com/gpu", 2, false, "proposal", "proposal"},
+		{"allocation disagrees with Pod", "nvidia.com/gpu", 1, false, "held", "proposal"},
+		{"ambiguous allocation", "mixed", 2, false, "held", "proposal"},
+		{"claim backed allocation", "dra", 2, false, "held", "proposal"},
+		{"missing GC", "nvidia.com/gpu", 2, true, "proposal", "held"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			obj := runtimeObject()
+			obj.Pods[0].GPUProfile = tc.profile
+			rows := []any{}
+			add := func(signal, source, device, profile string, value float64) {
+				labels := map[string]string{"signal": signal, "source": source, "podUID": "uid", "namespace": obj.Namespace, "container": "app", "workloadUID": "work", "workloadRevision": "r1", "deviceUUID": device, "profile": profile}
+				samples := make([]any, 0, 17)
+				for m := 16; m >= 0; m-- {
+					samples = append(samples, []any{3600 - m*60, strconv.FormatFloat(value, 'g', -1, 64)})
+				}
+				rows = append(rows, map[string]any{"metric": labels, "values": samples})
+			}
+			add("allocation", "kubernetes", "", "nvidia.com/gpu", tc.recorded)
+			for i, uuid := range []string{"GPU-fixture-a", "GPU-fixture-b"} {
+				add("utilization", "dcgm", uuid, "Tesla T4", float64(35*(1-i)))
+				add("framebuffer_used", "dcgm", uuid, "Tesla T4", float64(4096*(1-i)))
+				add("framebuffer_total", "dcgm", uuid, "Tesla T4", 15360)
+				add("exclusive", "device-inventory", uuid, "Tesla T4", 1)
+			}
+			add("queue", "serving", "", "", 0)
+			add("throughput", "serving", "", "", 10)
+			add("single_device_capacity", "verified-canary", "", "Tesla T4", 16)
+			add("representative_peak", "verified-history", "", "Tesla T4", 12)
+			for name, value := range map[string]float64{"heap_used": 232 << 20, "heap_committed": 240 << 20, "heap_max": 240 << 20, "nonheap_used": 8 << 20, "direct_used": 8 << 20, "gc_fraction": 0.08, "container_limit": 256 << 20, "container_used": 245 << 20, "container_working_set": 241 << 20} {
+				if name == "gc_fraction" && tc.missingGC {
+					continue
+				}
+				source := "jvm-exporter"
+				if strings.HasPrefix(name, "container_") {
+					source = "cgroup"
+				}
+				add(name, source, "", "", value)
+			}
+			for key, foreign := range map[string]string{"namespace": "other", "workloadUID": "old", "container": "sidecar", "workloadRevision": "r0", "podUID": "prior"} {
+				add("allocation", "kubernetes", "", "nvidia.com/gpu", 42)
+				rows[len(rows)-1].(map[string]any)["metric"].(map[string]string)[key] = foreign
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if err := json.NewEncoder(w).Encode(map[string]any{"status": "success", "data": map[string]any{"resultType": "matrix", "result": rows}}); err != nil {
+					t.Error(err)
+				}
+			}))
+			defer server.Close()
+			client, err := New(t.Context(), config.Default("simple"), server.URL, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			found, err := client.RuntimeGuidance(t.Context(), obj, strategy.Metrics{EvaluationTime: obj.ObservedAt})
+			if err != nil || len(found) != 2 {
+				t.Fatalf("findings %v error %v", found, err)
+			}
+			for _, f := range found {
+				want := tc.wantGPU
+				if f.Resource == "jvm" {
+					want = tc.wantJVM
+				}
+				if f.State != want {
+					t.Errorf("%s got %s want %s: %v", f.Resource, f.State, want, f.Missing)
+				}
+				if f.Resource == "gpu" && want == "held" && (f.ResourceHours != nil || f.Proposed != 0) {
+					t.Errorf("ambiguous allocation produced sizing: %+v", f)
+				}
+			}
+		})
+	}
+}
+
+func TestNativeSnapshotsOverPodBudget(t *testing.T) {
+	obj := runtimeObject()
+	pod := obj.Pods[0]
+	obj.Pods = nil
+	for i := range runtimePodBudget + 1 {
+		p := pod
+		p.JVMExpected = true
+		p.UID = fmt.Sprintf("uid-%d", i)
+		obj.Pods = append(obj.Pods, p)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("oversized exporter query") }))
+	defer server.Close()
+	client, err := New(t.Context(), config.Default("simple"), server.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	obj.ObservedAt -= 120000
+	found, err := client.RuntimeGuidance(t.Context(), obj, strategy.Metrics{EvaluationTime: obj.InventoryObservedAt})
+	if err == nil || !strings.Contains(err.Error(), "32-Pod budget") || len(found) != 2 {
+		t.Fatalf("got %v, %v", found, err)
+	}
+	for _, f := range found {
+		if f.State != "held" || len(f.Readings) != runtimePodBudget {
+			t.Fatalf("%s %s retained %d snapshots", f.Resource, f.State, len(f.Readings))
+		}
+		for _, r := range f.Readings {
+			if r.LastAt != obj.InventoryObservedAt {
+				t.Errorf("snapshot %d vs inventory %d", r.LastAt, obj.InventoryObservedAt)
 			}
 		}
 	}

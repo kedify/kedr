@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/kedify/kedr/internal/model"
 	"github.com/kedify/recommender/analysis"
@@ -33,6 +34,7 @@ func templateHash(template corev1.PodTemplateSpec) string {
 func (l *Loader) Observe(ctx context.Context, clients Clients, object model.Object) (model.Object, error) {
 	object.Pods = []model.Pod{}
 	object.InventoryAvailable = false
+	object.InventoryObservedAt = 0
 	if object.UID == "" {
 		return object, nil
 	}
@@ -162,6 +164,7 @@ func (l *Loader) Observe(ctx context.Context, clients Clients, object model.Obje
 		items = listed.Items
 	}
 	object.InventoryAvailable = true
+	object.InventoryObservedAt = time.Now().UnixMilli()
 	currentReleases := map[string]bool{}
 	for _, pod := range items {
 		release := object.Release
@@ -198,8 +201,10 @@ func (l *Loader) Observe(ctx context.Context, clients Clients, object model.Obje
 		failure := model.PodFailureObservation{PodName: pod.Name, PodUID: string(pod.UID), Release: release,
 			Evicted: pod.Status.Phase == corev1.PodFailed && pod.Status.Reason == "Evicted"}
 		gpuCount, gpuProfile := gpuAllocation(container.Resources.Limits)
-		if hold := podGPUHold(&pod); hold != "" {
-			gpuProfile = hold
+		if gpuCount > 0 {
+			if hold := podGPUHold(&pod); hold != "" {
+				gpuProfile = hold
+			}
 		}
 		p := model.Pod{GPUCount: gpuCount, GPUProfile: gpuProfile, JVMExpected: pod.Annotations["insights.kedify.io/jvm-container"] == object.Container, Name: pod.Name, UID: string(pod.UID), Release: release, CreatedAt: pod.CreationTimestamp.UnixMilli(), Deleted: deleted, Image: container.Image, Allocations: allocations(*container)}
 		// Without applied status, an active resize leaves the current settings unknown.

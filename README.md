@@ -496,9 +496,11 @@ dependency license notices when distributing binaries.
 
 ## GPU and JVM observations
 
-Pass `--runtime-guidance` with the Prometheus URL of a configured exporter source. KEDR joins the [normalized inputs](https://github.com/kedify/recommender/tree/494bfcf821dc7391ddceb01125aff6fb90d450ec/runtimeguidance) to live workload and container identity. The table shows the finding and selected readings. JSON includes each source, Pod UID, device profile, minute maxima, observation coverage, and any missing inputs.
+Pass `--runtime-guidance` with the Prometheus URL of a configured exporter source. KEDR joins the [normalized inputs](https://github.com/kedify/recommender/tree/b6e364310dff28e5e2187548c1f9c94da69be1f6/runtimeguidance) to live workload and container identity. The table shows the finding and selected readings. JSON includes each source, Pod UID, device profile, minute maxima, observation coverage, and any missing inputs.
 
 Current whole-device GPU limits are visible with a single live observation. GPU-hours require interval measurements. An attributable AMD exporter can show graphics activity and VRAM use for a whole `amd.com/gpu` allocation. A two-device NVIDIA worker can qualify for an advisory one-device canary when its device, serving, trial and history evidence satisfy the linked policy. KEDR verifies dedicated NVIDIA eligibility against the current Pod’s regular and init containers, extended resource requests and limits, and resource claims. A Prometheus label cannot supply this check.
+
+A Pod with a GPU limit and multiple positive extended resource types (including an RDMA sidecar), fractional GPU quantities, or a dynamic resource claim cannot establish dedicated GPU attribution. Its GPU guidance is held, with no attributed GPU-hours. JVM evidence is evaluated separately. For more than 32 current Pods, KEDR skips the exporter query and can show up to 32 live native snapshots for each resource with an incomplete-coverage warning.
 
 Add the Pod template annotation `insights.kedify.io/jvm-container: app` for a JVM container named `app` when you want missing exporter data to produce an explicit hold. When that container is currently in restart backoff, KEDR reports the live Kubernetes restart count and holds memory changes. A configured source can report JVM measurements without the annotation.
 

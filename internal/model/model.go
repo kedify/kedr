@@ -190,6 +190,7 @@ type Object struct {
 	GroupedJobs                 []string           `json:"-" yaml:"-"`
 	GroupingExpr                string             `json:"-" yaml:"-"`
 	Release                     string             `json:"-" yaml:"-"`
+	InventoryObservedAt         int64              `json:"-" yaml:"-"`
 	ObservedAt                  int64              `json:"-" yaml:"-"`
 	ReleaseStartedAt            int64              `json:"-" yaml:"-"`
 	RollbackIntervalStart       int64              `json:"-" yaml:"-"`
