@@ -48,7 +48,7 @@ func TestWaitingJVMIgnoresPreviousLifetime(t *testing.T) {
 			}
 			continue
 		}
-		if len(findings) != 1 || findings[0].State != "held" || findings[0].Proposed != 0 || !slices.Contains(findings[0].Missing, "fresh, complete revision inventory") {
+		if len(findings) != 1 || findings[0].State != "held" || findings[0].Proposed != 0 || !slices.Contains(findings[0].Missing, "running JVM container lifetime") || slices.Contains(findings[0].Missing, "fresh, complete revision inventory") {
 			t.Fatalf("marked waiting container: %+v", findings)
 		}
 		if len(findings[0].Readings) != 2 {
@@ -72,20 +72,34 @@ func runtimeObject() model.Object {
 
 func TestIndependentRuntimeEvidence(t *testing.T) {
 	for _, tc := range []struct {
-		name, profile    string
-		recorded         float64
-		missingGC        bool
-		wantGPU, wantJVM string
+		name, profile      string
+		recorded           float64
+		missingGC, backoff bool
+		wantGPU, wantJVM   string
 	}{
-		{"unmarked running exporter", "nvidia.com/gpu", 2, false, "proposal", "proposal"},
-		{"allocation disagrees with Pod", "nvidia.com/gpu", 1, false, "held", "proposal"},
-		{"ambiguous allocation", "mixed", 2, false, "held", "proposal"},
-		{"claim backed allocation", "dra", 2, false, "held", "proposal"},
-		{"missing GC", "nvidia.com/gpu", 2, true, "proposal", "held"},
+		{"unmarked running exporter", "nvidia.com/gpu", 2, false, false, "proposal", "proposal"},
+		{"allocation disagrees with Pod", "nvidia.com/gpu", 1, false, false, "held", "proposal"},
+		{"ambiguous allocation", "mixed", 2, false, false, "held", "proposal"},
+		{"claim backed allocation", "dra", 2, false, false, "held", "proposal"},
+		{"retained GPU window during backoff", "nvidia.com/gpu", 2, false, true, "held", "held"},
+		{"current named container in backoff", "nvidia.com/gpu", 2, false, true, "held", "held"},
+		{"missing GC", "nvidia.com/gpu", 2, true, false, "proposal", "held"},
+		{"previous container lifetime", "nvidia.com/gpu", 2, false, false, "proposal", "held"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			obj := runtimeObject()
 			obj.Pods[0].GPUProfile = tc.profile
+			// Current Waiting state has no running start. All remote gauges
+			// still match Pod, workload and revision and look otherwise valid.
+			if tc.backoff {
+				obj.Pods[0].JVMExpected = true
+				obj.Pods[0].JVMBackoffRestarts = 3
+				if tc.name != "retained GPU window during backoff" {
+					obj.Pods[0].ContainerStartedAt = 0
+				}
+			} else if tc.name == "previous container lifetime" {
+				obj.Pods[0].ContainerStartedAt = 2750 * 1000
+			}
 			rows := []any{}
 			add := func(signal, source, device, profile string, value float64) {
 				labels := map[string]string{"signal": signal, "source": source, "podUID": "uid", "namespace": obj.Namespace, "container": "app", "workloadUID": "work", "workloadRevision": "r1", "deviceUUID": device, "profile": profile}
@@ -96,6 +110,12 @@ func TestIndependentRuntimeEvidence(t *testing.T) {
 				rows = append(rows, map[string]any{"metric": labels, "values": samples})
 			}
 			add("allocation", "kubernetes", "", "nvidia.com/gpu", tc.recorded)
+			if tc.name == "previous container lifetime" {
+				// A prior lifetime returned inside the finding window cannot
+				// contradict the allocation attested in the current lifetime.
+				add("allocation", "kubernetes", "", "previous-profile", 42)
+				rows[len(rows)-1].(map[string]any)["values"] = []any{[]any{2749, "42"}}
+			}
 			for i, uuid := range []string{"GPU-fixture-a", "GPU-fixture-b"} {
 				add("utilization", "dcgm", uuid, "Tesla T4", float64(35*(1-i)))
 				add("framebuffer_used", "dcgm", uuid, "Tesla T4", float64(4096*(1-i)))
@@ -142,7 +162,18 @@ func TestIndependentRuntimeEvidence(t *testing.T) {
 				if f.State != want {
 					t.Errorf("%s got %s want %s: %v", f.Resource, f.State, want, f.Missing)
 				}
-				if f.Resource == "gpu" && want == "held" && (f.ResourceHours != nil || f.Proposed != 0) {
+				// Stress a retained known start with a newer native backoff:
+				// otherwise qualified GPU evidence cannot authorize a resize.
+				if f.Resource == "gpu" && tc.name == "retained GPU window during backoff" && !slices.Contains(f.Missing, "running container lifetime for GPU sizing") {
+					t.Fatalf("missing restart gate: %+v", f)
+				}
+				if f.Resource == "gpu" && tc.name == "previous container lifetime" {
+					if slices.Contains(f.Missing, "GPU allocation consistent with current Pod inventory") || f.ResourceHours == nil {
+						t.Fatalf("prior allocation affected current lifetime: %+v", f)
+					}
+					continue
+				}
+				if f.Resource == "gpu" && want == "held" && ((!tc.backoff && f.ResourceHours != nil) || f.Proposed != 0) {
 					t.Errorf("ambiguous allocation produced sizing: %+v", f)
 				}
 			}
@@ -183,12 +214,20 @@ func TestNativeSnapshotsOverPodBudget(t *testing.T) {
 	}
 }
 
-func TestNativeBackoffWhenExporterUnavailable(t *testing.T) {
-	for _, status := range []int{http.StatusOK, http.StatusBadRequest} {
-		t.Run(strconv.Itoa(status), func(t *testing.T) {
+func TestNativeBackoffWithEmptyOrUnavailableExporter(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		response   string
+		queryError bool
+	}{
+		{name: "empty source", response: `[]`},
+		// A correctly decoded 513th series makes the exporter unavailable
+		// under the adapter budget without waiting for HTTP retry backoff.
+		{name: "source exceeds series budget", response: "[" + strings.Repeat("{},", 512) + "{}]", queryError: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				w.WriteHeader(status)
-				_, _ = fmt.Fprint(w, `{"status":"success","data":{"resultType":"matrix","result":[]}}`)
+				_, _ = fmt.Fprintf(w, `{"status":"success","data":{"resultType":"matrix","result":%s}}`, tc.response)
 			}))
 			defer server.Close()
 			client, err := New(t.Context(), config.Default("simple"), server.URL, nil)
@@ -201,8 +240,11 @@ func TestNativeBackoffWhenExporterUnavailable(t *testing.T) {
 			obj.Pods[0].JVMBackoffRestarts = 4
 			obj.Pods[0].ContainerStartedAt = 0
 			f, err := client.RuntimeGuidance(t.Context(), obj, strategy.Metrics{EvaluationTime: obj.InventoryObservedAt})
-			if (err != nil) != (status != http.StatusOK) || len(f) != 1 || f[0].State != "held" || len(f[0].Readings) != 2 {
-				t.Fatalf("status %d findings %+v error %v", status, f, err)
+			if (err != nil) != tc.queryError || len(f) != 1 || f[0].State != "held" || len(f[0].Readings) != 2 {
+				t.Fatalf("findings %+v error %v", f, err)
+			}
+			if !slices.Contains(f[0].Missing, "running JVM container lifetime") || slices.Contains(f[0].Missing, "fresh, complete revision inventory") != tc.queryError {
+				t.Fatalf("misclassified runtime hold: %v", f[0].Missing)
 			}
 			for _, r := range f[0].Readings {
 				if r.Source != "kubernetes" || r.LastAt != obj.InventoryObservedAt || r.Signal == "jvm_restart_backoff" && r.Last != 4 {

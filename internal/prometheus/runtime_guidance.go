@@ -131,7 +131,7 @@ const runtimePodBudget = 32
 
 func (c *Client) runtimeRows(ctx context.Context, o model.Object, scope rg.Scope) ([]series, error) {
 	if len(scope.CurrentPods) > runtimePodBudget {
-		return nil, fmt.Errorf("runtime exporter query exceeds the %d-Pod budget; native GPU and JVM snapshots are limited to %d Pods each", runtimePodBudget, runtimePodBudget)
+		return nil, fmt.Errorf("runtime exporter query exceeds the %d-Pod budget; native GPU and JVM evidence covers at most %d Pods each", runtimePodBudget, runtimePodBudget)
 	}
 	ids := make([]string, 0, len(scope.CurrentPods))
 	for uid := range scope.CurrentPods {
