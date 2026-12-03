@@ -384,11 +384,14 @@ func TestObserveJVMRestartBackoff(t *testing.T) {
 		name, marker, reason string
 		running              bool
 		restarts, want       int32
+		oom                  bool
 	}{
-		{"marked current backoff", "app", "CrashLoopBackOff", false, 4, 4},
-		{"recovered", "app", "", true, 4, 0},
-		{"other marked container", "sidecar", "CrashLoopBackOff", false, 4, 0},
-		{"new container", "app", "ContainerCreating", false, 0, 0},
+		{"marked current backoff", "app", "CrashLoopBackOff", false, 4, 4, false},
+		{"marked backoff with known OOM", "app", "CrashLoopBackOff", false, 4, 4, true},
+		{"image pull failure after restart", "app", "ImagePullBackOff", false, 4, 0, false},
+		{"recovered", "app", "", true, 4, 0, false},
+		{"other marked container", "sidecar", "CrashLoopBackOff", false, 4, 0, false},
+		{"new container", "app", "ContainerCreating", false, 0, 0, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			state := corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: tc.reason}}
@@ -396,11 +399,14 @@ func TestObserveJVMRestartBackoff(t *testing.T) {
 				state = corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: now}}
 			}
 			pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "insights-step6-startup", Namespace: "insights-step6", UID: "pod-uid", CreationTimestamp: now, Annotations: map[string]string{"insights.kedify.io/jvm-container": tc.marker}}, Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "app"}}}, Status: corev1.PodStatus{Phase: corev1.PodRunning, ContainerStatuses: []corev1.ContainerStatus{{Name: "app", State: state, RestartCount: tc.restarts, LastTerminationState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Reason: "Error", ExitCode: 137, FinishedAt: now}}}}}}
+			if tc.oom {
+				pod.Status.ContainerStatuses[0].LastTerminationState.Terminated.Reason = "OOMKilled"
+			}
 			object, err := loader.Observe(t.Context(), Clients{Typed: fake.NewSimpleClientset(pod)}, loader.fromStandalonePod(nil, pod)[0])
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(object.Pods) != 1 || object.Pods[0].JVMBackoffRestarts != tc.want || len(object.OOMKills) > 0 {
+			if len(object.Pods) != 1 || object.Pods[0].JVMBackoffRestarts != tc.want || (len(object.OOMKills) > 0) != tc.oom {
 				t.Fatalf("incorrect live JVM status: pods=%+v OOM kills=%+v", object.Pods, object.OOMKills)
 			}
 		})

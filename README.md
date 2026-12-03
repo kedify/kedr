@@ -502,4 +502,4 @@ Current whole-device GPU limits are visible with a single live observation. GPU-
 
 Add the Pod template annotation `insights.kedify.io/jvm-container: app` for a JVM container named `app` when you want missing exporter data to produce an explicit hold. When that container is currently in restart backoff, KEDR reports the live Kubernetes restart count and holds memory changes. A configured source can report JVM measurements without the annotation.
 
-A numeric proposal is a canary suggestion for operator review. The [Step 6 fixtures](https://github.com/kedify/examples/tree/d4968ad/test-data/insights-step6) exercise a live JVM and a replayed two-device serving worker.
+A numeric proposal is a canary suggestion for operator review. The [Step 6 fixtures](https://github.com/kedify/examples/tree/fd9bb3a/test-data/insights-step6) exercise a live JVM and a replayed two-device serving worker.

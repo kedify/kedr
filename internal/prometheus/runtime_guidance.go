@@ -76,7 +76,7 @@ func (c *Client) RuntimeGuidance(ctx context.Context, o model.Object, metrics st
 		}
 		// Current Pod status is authoritative for backoff. While the container
 		// is waiting, no exporter reading identifies a live JVM lifetime.
-		if s.Signal == "jvm_restart_backoff" || (pod.JVMBackoffRestarts > 0 && isJVMRuntimeInput(s)) {
+		if s.Signal == "jvm_restart_backoff" || (pod.ContainerStartedAt <= 0 && (s.Source == "jvm-exporter" || s.Source == "cgroup")) || (pod.JVMBackoffRestarts > 0 && isJVMRuntimeInput(s)) {
 			continue
 		}
 		if (gpuEvidenceHeld(pod) || pod.GPUCount <= 0) && !isJVMRuntimeInput(s) {
@@ -98,6 +98,9 @@ func (c *Client) RuntimeGuidance(ctx context.Context, o model.Object, metrics st
 			}
 		}
 		if s.Signal == "jvm_expected" && s.Source == "kubernetes" {
+			if !pod.JVMExpected {
+				continue
+			}
 			marked[s.PodUID] = true
 		}
 		streams = append(streams, s)
