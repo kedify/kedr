@@ -48,6 +48,11 @@ func (c *Client) RuntimeGuidance(ctx context.Context, o model.Object, metrics st
 		}
 		if _, ok := scope.CurrentPods[pod.UID]; ok {
 			pods[pod.UID] = pod
+			// A backed-off JVM remains identifiable, but has no running
+			// container lifetime eligible for the revision's runtime window.
+			if pod.JVMBackoffRestarts > 0 {
+				scope.Complete = false
+			}
 		}
 	}
 	rows, queryErr := c.do(ctx, "/api/v1/query", url.Values{"query": {q}, "time": {strconv.FormatFloat(float64(scope.At)/1000, 'f', 3, 64)}, "limit": {"513"}})
