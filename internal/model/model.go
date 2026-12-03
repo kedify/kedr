@@ -84,6 +84,7 @@ type Pod struct {
 	GPUCount           float64     `json:"-" yaml:"-"`
 	GPUProfile         string      `json:"-" yaml:"-"`
 	JVMExpected        bool        `json:"-" yaml:"-"`
+	JVMBackoffRestarts int32       `json:"-" yaml:"-"`
 	Name               string      `json:"name" yaml:"name"`
 	Deleted            bool        `json:"deleted" yaml:"deleted"`
 	UID                string      `json:"-" yaml:"-"`

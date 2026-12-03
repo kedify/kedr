@@ -376,3 +376,33 @@ func TestPodGPUHold(t *testing.T) {
 		})
 	}
 }
+
+func TestObserveJVMRestartBackoff(t *testing.T) {
+	loader := NewLoader(config.Default("simple"))
+	now := metav1.Now()
+	for _, tc := range []struct {
+		name, marker, reason string
+		running              bool
+		restarts, want       int32
+	}{
+		{"marked current backoff", "app", "CrashLoopBackOff", false, 4, 4},
+		{"recovered", "app", "", true, 4, 0},
+		{"other marked container", "sidecar", "CrashLoopBackOff", false, 4, 0},
+		{"new container", "app", "ContainerCreating", false, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state := corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: tc.reason}}
+			if tc.running {
+				state = corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: now}}
+			}
+			pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "insights-step6-startup", Namespace: "insights-step6", UID: "pod-uid", CreationTimestamp: now, Annotations: map[string]string{"insights.kedify.io/jvm-container": tc.marker}}, Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "app"}}}, Status: corev1.PodStatus{Phase: corev1.PodRunning, ContainerStatuses: []corev1.ContainerStatus{{Name: "app", State: state, RestartCount: tc.restarts, LastTerminationState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Reason: "Error", ExitCode: 137, FinishedAt: now}}}}}}
+			object, err := loader.Observe(t.Context(), Clients{Typed: fake.NewSimpleClientset(pod)}, loader.fromStandalonePod(nil, pod)[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(object.Pods) != 1 || object.Pods[0].JVMBackoffRestarts != tc.want || len(object.OOMKills) > 0 {
+				t.Fatalf("incorrect live JVM status: pods=%+v OOM kills=%+v", object.Pods, object.OOMKills)
+			}
+		})
+	}
+}

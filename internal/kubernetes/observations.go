@@ -217,6 +217,9 @@ func (l *Loader) Observe(ctx context.Context, clients Clients, object model.Obje
 			if status.Name != object.Container {
 				continue
 			}
+			if p.JVMExpected && status.State.Waiting != nil && status.State.Waiting.Reason == "CrashLoopBackOff" && status.RestartCount > 0 {
+				p.JVMBackoffRestarts = status.RestartCount
+			}
 			recordContainerFailure(&failure, status)
 			if status.Resources != nil {
 				// During an in-place resize desired and applied allocations can differ.

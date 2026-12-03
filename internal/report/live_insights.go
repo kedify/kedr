@@ -19,6 +19,8 @@ func liveEvidenceNotes(object model.Object, explain bool) string {
 				text += fmt.Sprintf(" · %g %s allocated", r.Last, r.Profile)
 			case "gc_fraction":
 				text += fmt.Sprintf(" · GC %.1f%%", 100*r.Last)
+			case "jvm_restart_backoff":
+				text += fmt.Sprintf(" · restart backoff after %.0f restarts", r.Last)
 			case "heap_used", "heap_committed", "heap_max", "container_working_set", "container_limit", "nonheap_used", "direct_used":
 				text += fmt.Sprintf(" · %s %.1f MiB", strings.ReplaceAll(r.Signal, "_", " "), r.Last/(1<<20))
 			case "utilization":

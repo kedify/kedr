@@ -69,6 +69,11 @@ func (c *Client) RuntimeGuidance(ctx context.Context, o model.Object, metrics st
 		if !ok || s.Namespace != o.Namespace || s.Container != o.Container || (s.WorkloadUID != "" && s.WorkloadUID != o.UID) || (s.Revision != "" && s.Revision != o.Release) {
 			continue
 		}
+		// Current Pod status is authoritative for backoff. While the container
+		// is waiting, no exporter reading identifies a live JVM lifetime.
+		if s.Signal == "jvm_restart_backoff" || (pod.JVMBackoffRestarts > 0 && isJVMRuntimeInput(s)) {
+			continue
+		}
 		if (gpuEvidenceHeld(pod) || pod.GPUCount <= 0) && !isJVMRuntimeInput(s) {
 			continue
 		}
@@ -105,6 +110,9 @@ func (c *Client) RuntimeGuidance(ctx context.Context, o model.Object, metrics st
 		}
 		if pod.JVMExpected && !marked[uid] {
 			add("jvm_expected", "", 1)
+			if pod.JVMBackoffRestarts > 0 {
+				add("jvm_restart_backoff", "", float64(pod.JVMBackoffRestarts))
+			}
 		}
 	}
 	return rg.Analyze(scope, streams), queryErr
