@@ -71,3 +71,11 @@ func TestRuntimeEvidenceShowsSelectedAllocationAndJVMCanary(t *testing.T) {
 		}
 	}
 }
+
+func TestGCPercentKeepsSmallRecordedPauses(t *testing.T) {
+	for f, want := range map[float64]string{0: "0%", 0.0000087: "<0.01%", 0.0002: "0.02%", 0.08: "8.0%"} {
+		if got := gcPercent(f); got != want {
+			t.Errorf("%v: got %q want %q", f, got, want)
+		}
+	}
+}

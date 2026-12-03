@@ -9,6 +9,20 @@ import (
 	"github.com/kedify/kedr/internal/model"
 )
 
+func gcPercent(fraction float64) string {
+	percent := 100 * fraction
+	switch {
+	case percent == 0:
+		return "0%"
+	case percent > 0 && percent < 0.01:
+		return "<0.01%"
+	case percent < 0.1:
+		return fmt.Sprintf("%.2f%%", percent)
+	default:
+		return fmt.Sprintf("%.1f%%", percent)
+	}
+}
+
 func liveEvidenceNotes(object model.Object, explain bool) string {
 	var notes []string
 	for _, f := range object.RuntimeGuidance {
@@ -18,7 +32,7 @@ func liveEvidenceNotes(object model.Object, explain bool) string {
 			case "allocation":
 				text += fmt.Sprintf(" · %g %s allocated", r.Last, r.Profile)
 			case "gc_fraction":
-				text += fmt.Sprintf(" · GC %.1f%%", 100*r.Last)
+				text += " · GC " + gcPercent(r.Last)
 			case "jvm_restart_backoff":
 				text += fmt.Sprintf(" · restart backoff after %.0f restarts", r.Last)
 			case "heap_used", "heap_committed", "heap_max", "container_working_set", "container_limit", "nonheap_used", "direct_used":
