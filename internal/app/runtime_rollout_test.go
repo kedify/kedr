@@ -66,6 +66,13 @@ func TestRuntimeInventoryIndependentOfReleaseHistory(t *testing.T) {
 				if len(obj.Releases) != depth || len(obj.Pods) != depth || len(obj.RuntimeGuidance) != 1 {
 					t.Fatalf("display releases/pods/findings: %d/%d/%d", len(obj.Releases), len(obj.Pods), len(obj.RuntimeGuidance))
 				}
+				wantState := "held"
+				if finished {
+					wantState = "observed"
+				}
+				if f := obj.RuntimeGuidance[0]; f.State != wantState || len(f.Readings) != 10 {
+					t.Fatalf("unexpected JVM state or readings: %+v", f)
+				}
 				if mixed := slices.Contains(obj.RuntimeGuidance[0].Missing, "fresh, complete revision inventory"); mixed == finished {
 					t.Fatalf("unexpected revision coverage: %+v", obj.RuntimeGuidance[0])
 				}
@@ -81,9 +88,12 @@ func rolloutAPIs(t *testing.T, finished bool) string {
 
 	ts := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339)
 	labels := map[string]string{"app": "worker"}
-	template := map[string]any{"metadata": map[string]any{"labels": labels}, "spec": map[string]any{"containers": []any{map[string]any{"name": "app", "image": "fixture:1"}}}}
+	template := map[string]any{"metadata": map[string]any{"labels": labels}, "spec": map[string]any{"containers": []any{map[string]any{"name": "app", "image": "fixture:1", "resources": map[string]any{"limits": map[string]string{"memory": "256Mi"}}}}}}
 	resource := func(kind, name, uid string, rev int, owner map[string]any) map[string]any {
 		m := map[string]any{"name": name, "namespace": rolloutNamespace, "uid": uid, "creationTimestamp": ts, "labels": labels, "annotations": map[string]string{"deployment.kubernetes.io/revision": strconv.Itoa(rev), "insights.kedify.io/jvm-container": "app"}}
+		if kind == "Pod" {
+			m["annotations"] = map[string]string{"insights.kedify.io/jvm-container": "app"}
+		}
 		if owner != nil {
 			meta := owner["metadata"].(map[string]any)
 			m["ownerReferences"] = []any{map[string]any{"apiVersion": "apps/v1", "kind": owner["kind"], "name": meta["name"], "uid": meta["uid"], "controller": true}}
@@ -115,10 +125,18 @@ func rolloutAPIs(t *testing.T, finished bool) string {
 		w.Header().Set("Content-Type", "application/json")
 		var out any
 		if strings.HasPrefix(r.URL.Path, "/prom/") {
+			q := r.URL.Query().Get("query")
+			at, _ := strconv.ParseFloat(r.URL.Query().Get("time"), 64)
 			kind, values := "matrix", []any{}
-			if strings.Contains(r.URL.Query().Get("query"), "vector(1)") {
+			switch {
+			case strings.Contains(q, "vector(1)"):
 				kind = "vector"
-				values = append(values, map[string]any{"metric": map[string]string{}, "value": []any{time.Now().Unix(), "1"}})
+				values = []any{map[string]any{"metric": map[string]string{}, "value": []any{at, "1"}}}
+			case strings.Contains(q, "max_over_time(kube_pod_owner{"):
+				kind = "vector"
+				values = []any{map[string]any{"metric": map[string]string{"pod": "worker-r2-pod", "uid": "pod-r2", "owner_name": "worker-r2", "owner_uid": "rs-r2", "owner_kind": "ReplicaSet"}, "value": []any{at, "1"}}}
+			case strings.Contains(q, "kedify_insights_runtime_sample"):
+				values = currentJVMWindow(at)
 			}
 			out = map[string]any{"status": "success", "data": map[string]any{"resultType": kind, "result": values}}
 		} else {
@@ -140,4 +158,23 @@ func rolloutAPIs(t *testing.T, finished bool) string {
 	}))
 	t.Cleanup(server.Close)
 	return server.URL
+}
+
+// Only the current Pod exports metrics. A previous running Pod is visible
+// exclusively through Kubernetes, independently of the Prometheus history.
+func currentJVMWindow(at float64) []any {
+	signals := map[string]float64{"heap_used": 32 << 20, "heap_committed": 64 << 20, "heap_max": 128 << 20, "nonheap_used": 8 << 20, "direct_used": 2 << 20, "gc_fraction": 0, "container_limit": 256 << 20, "container_used": 80 << 20, "container_working_set": 76 << 20}
+	rows := make([]any, 0, len(signals))
+	for signal, value := range signals {
+		source := "jvm-exporter"
+		if strings.HasPrefix(signal, "container_") {
+			source = "cgroup"
+		}
+		samples := make([]any, 0, 17)
+		for minutes := 16; minutes >= 0; minutes-- {
+			samples = append(samples, []any{at - float64(60*minutes), strconv.FormatFloat(value, 'g', -1, 64)})
+		}
+		rows = append(rows, map[string]any{"metric": map[string]string{"namespace": rolloutNamespace, "container": "app", "workloadUID": "work", "workloadRevision": "pod-template-hash:r2", "podUID": "pod-r2", "source": source, "signal": signal}, "values": samples})
+	}
+	return rows
 }

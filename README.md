@@ -496,7 +496,7 @@ dependency license notices when distributing binaries.
 
 ## GPU and JVM observations
 
-Pass `--runtime-guidance` with the Prometheus URL of a configured exporter source. KEDR joins the [normalized inputs](https://github.com/kedify/recommender/tree/d34df4f83ed77f39d1ec1e3f31bb75c6197cc51e/runtimeguidance) to live workload and container identity. The table shows the finding and selected readings. JSON includes each source, Pod UID, device profile, minute maxima, observation coverage, and any missing inputs.
+Pass `--runtime-guidance` with the Prometheus URL of a configured exporter source. KEDR joins the [normalized inputs](https://github.com/kedify/recommender/tree/494bfcf821dc7391ddceb01125aff6fb90d450ec/runtimeguidance) to live workload and container identity. The table shows the finding and selected readings. JSON includes each source, Pod UID, device profile, minute maxima, observation coverage, and any missing inputs.
 
 Current whole-device GPU limits are visible with a single live observation. GPU-hours require interval measurements. An attributable AMD exporter can show graphics activity and VRAM use for a whole `amd.com/gpu` allocation. A two-device NVIDIA worker can qualify for an advisory one-device canary when its device, serving, trial and history evidence satisfy the linked policy. KEDR verifies dedicated NVIDIA eligibility against the current Pod’s regular and init containers, extended resource requests and limits, and resource claims. A Prometheus label cannot supply this check.
 
