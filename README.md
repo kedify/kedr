@@ -81,6 +81,24 @@ scrapeConfigs:
 VALS
 ```
 
+Review an owning ScaledObject with `kedr scaling NAME -n NAMESPACE`. It checks controller health, repeated HPA ceiling or minimum constraints, replica readiness and KEDA scale-to-zero cooldown. The minimum is an investigation. Set `insights.kedify.io/ready-within-seconds` and `insights.kedify.io/max-extra-idle-seconds` on a single-trigger, zero-minimum owner to evaluate repeated cold returns. Two observed returns establish a cooldown candidate in whole polling intervals. A later return must confirm it within the idle budget. HPA stabilization is a separate setting.
+
+For a multi-trigger ScaledObject, the scaling driver review names the trigger the generated HPA selected for its last reported calculation. Two-trigger reviews compare the reported readings with their targets. The report identifies missing competitor readings, composite formulas and unrecognized controller wording. The HPA can select one representative when metrics tie. Its requested replica count can also reflect limits or stabilization. The newest eight runs of observed selections are available in JSON history.
+
+For a ceiling review, set `insights.kedify.io/max-safe-replicas` to the largest count the workload owner has approved for cost and downstream capacity. Observe for more than five minutes. One external `AverageValue` metric can support a numeric `spec.maxReplicaCount` when the HPA reports fresh per-replica values that rise and fall within one replica-count band at the existing cap. One CPU utilization trigger can support one additional worker when the HPA limit and request-based CPU readings agree on that step. At larger replica counts the HPA tolerance can make a single-worker step unobservable. Unclear metric identity, precision, coverage or budget produces an investigation. The report uses the generated HPA's existing readings.
+
+With exactly two triggers, KEDR compares each HPA reading to its own target and takes the larger supported replica count. Both readings must cover five minutes of uninterrupted pressure at the cap. A changing winner or a tie can still produce one consistent count. CPU-led pressure supports at most one more worker with a verified CPU request. When the HPA names an external metric, its supported count also governs a pair with CPU. A leading forecast needs a second, measured external signal that supports the increase. If the HPA names only the forecast, the measured signal must cross a level of pressure the HPA acted on in that window. Demand above the approved ceiling remains an investigation.
+
+Supported external pairs include Redis lists, metrics-api, `kedify-http`, `kedify-envoy-http`, `kedify-predictive`, `kedify-otel`, `kedify-kafka` and `kafka`. The HTTP target describes the configured request rate or concurrency. The HTTP add-on can combine both in the HPA reading. When either HTTP scaler leads, a separate measured external trigger must independently support the same count throughout the observation. HTTP alone produces a ceiling investigation. Kafka uses effective consumer lag after the scaler's partition rules. OTel uses the value of the configured expression. The advice changes only `spec.maxReplicaCount`. Live review uses the existing Kubernetes observations.
+
+An optional Redis list extension evaluates queue activation when the owner declares an exclusive consumer and wait objective:
+
+```sh
+kedr scaling my-worker --namespace my-app --context my-cluster --observe=12m --interval=5s
+```
+
+The report names the owning field, effective controller, evidence window and missing gates. Use `--json` for the normalized decision. A single read can explain a missing input. A numeric activation change requires two measured cold starts, the owner annotations `insights.kedify.io/queue-wait-seconds` and `insights.kedify.io/queue-consumer: exclusive`, and read access to the matching external metric. Set `--keda-namespace` when the operator is outside `keda`.
+
 Use `kedr simple --help` or `kedr simple_limit --help` for the complete option reference.
 
 Table output includes a saved-run reference and an `explain` hint. Add `--explain`
