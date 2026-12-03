@@ -51,7 +51,8 @@ func TestRuntimeEvidenceShowsSelectedAllocationAndJVMCanary(t *testing.T) {
 			{Signal: "framebuffer_used", Source: "amd-device-metrics", Unit: "MiB", Last: 2048},
 			{Signal: "framebuffer_total", Source: "amd-device-metrics", Unit: "MiB", Last: 196608},
 		}},
-		{Resource: "gpu", State: "proposal", Original: 2, Proposed: 1, Unit: "devices"},
+		{Resource: "gpu", State: "proposal", Original: 2, Proposed: 1, Unit: "devices",
+			TrialConfidence: &rg.TrialConfidence{Score: 88, Coverage: 14.0 / 15, LimitingSignal: "framebuffer_used", LimitingDevice: "GPU-b"}},
 		{Resource: "jvm", State: "proposal", Original: 256 << 20, Proposed: 288 << 20, Unit: "bytes", Readings: []rg.Reading{
 			{Signal: "heap_committed", Last: 240 << 20},
 			{Signal: "gc_fraction", Last: 0.08},
@@ -65,9 +66,19 @@ func TestRuntimeEvidenceShowsSelectedAllocationAndJVMCanary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"1 nvidia.com/gpu allocated", "A100-SXM4-80GB 0.0% utilization", "framebuffer used 28672.0 MiB", "heap committed 240.0 MiB", "GC 8.0%", "container limit 256 → 288 MiB", "1 amd.com/gpu allocated", "VRAM used 2048.0 MiB", "VRAM capacity 196608.0 MiB", "GPU count 2 → 1"} {
+	for _, want := range []string{"1 nvidia.com/gpu allocated", "A100-SXM4-80GB 0.0% utilization", "framebuffer used 28672.0 MiB", "heap committed 240.0 MiB", "GC 8.0%", "container limit 256 → 288 MiB", "1 amd.com/gpu allocated", "VRAM used 2048.0 MiB", "VRAM capacity 196608.0 MiB", "GPU count 2 → 1", "trial confidence 88% · framebuffer used (GPU-b) coverage 93.3%"} {
 		if !strings.Contains(output, want) {
 			t.Errorf("missing %q in %q", want, output)
+		}
+	}
+	if count := strings.Count(output, "trial confidence"); count != 1 {
+		t.Fatalf("expected just the scored proposal in the table, got %d", count)
+	}
+	for _, format := range []string{"json", "yaml"} {
+		cfg.Format = format
+		structured, err := RenderFile(saved, cfg)
+		if err != nil || strings.Count(structured, "trialConfidence") != 1 || !strings.Contains(structured, "limitingDevice") {
+			t.Errorf("%s trial confidence and limiting signal: %s (%v)", format, structured, err)
 		}
 	}
 }

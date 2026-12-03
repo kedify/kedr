@@ -104,7 +104,11 @@ func TestIndependentRuntimeEvidence(t *testing.T) {
 			add := func(signal, source, device, profile string, value float64) {
 				labels := map[string]string{"signal": signal, "source": source, "podUID": "uid", "namespace": obj.Namespace, "container": "app", "workloadUID": "work", "workloadRevision": "r1", "deviceUUID": device, "profile": profile}
 				samples := make([]any, 0, 17)
-				for m := 16; m >= 0; m-- {
+				minutes := 16
+				if signal == "representative_peak" {
+					minutes = 14
+				}
+				for m := minutes; m >= 0; m-- {
 					samples = append(samples, []any{3600 - m*60, strconv.FormatFloat(value, 'g', -1, 64)})
 				}
 				rows = append(rows, map[string]any{"metric": labels, "values": samples})
@@ -161,6 +165,17 @@ func TestIndependentRuntimeEvidence(t *testing.T) {
 				}
 				if f.State != want {
 					t.Errorf("%s got %s want %s: %v", f.Resource, f.State, want, f.Missing)
+				}
+				if want == "proposal" {
+					score := 95
+					if f.Resource == "gpu" {
+						score = 88 // 14 minutes of verified demand reporting.
+					}
+					if f.TrialConfidence == nil || f.TrialConfidence.Score != score {
+						t.Errorf("%s trial confidence %+v, want %d", f.Resource, f.TrialConfidence, score)
+					}
+				} else if f.TrialConfidence != nil {
+					t.Errorf("held %s trial has confidence: %+v", f.Resource, f.TrialConfidence)
 				}
 				// Stress a retained known start with a newer native backoff:
 				// otherwise qualified GPU evidence cannot authorize a resize.

@@ -61,6 +61,13 @@ func liveEvidenceNotes(object model.Object, explain bool) string {
 		if f.State == "proposal" && f.Unit == "devices" {
 			text += fmt.Sprintf(" · GPU count %g → %g", f.Original, f.Proposed)
 		}
+		if trial := f.TrialConfidence; f.State == "proposal" && trial != nil {
+			signal := strings.ReplaceAll(trial.LimitingSignal, "_", " ")
+			if trial.LimitingDevice != "" {
+				signal += " (" + trial.LimitingDevice + ")"
+			}
+			text += fmt.Sprintf(" · trial confidence %d%% · %s coverage %.1f%%", trial.Score, signal, trial.Coverage*100)
+		}
 		if f.ResourceHours != nil {
 			text += fmt.Sprintf(" · %.2f GPU-hours observed", *f.ResourceHours)
 		}
