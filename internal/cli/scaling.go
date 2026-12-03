@@ -97,6 +97,10 @@ func scalingCommand() *cobra.Command {
 				change = result.Field + " · remove explicit value\n"
 			} else if result.Proposed != nil && result.Original != nil {
 				change = fmt.Sprintf("%s · %d → %d\n", result.Field, *result.Original, *result.Proposed)
+			} else if result.Field != "" && result.Original != nil {
+				change = fmt.Sprintf("%s · current %d\n", result.Field, *result.Original)
+			} else if result.Field != "" {
+				change = result.Field + "\n"
 			}
 			scope := fmt.Sprintf("ScaledObject %s/%s · generation %d", ns, args[0], result.Config.Generation)
 			if c := result.Config; c.Target != "" {
