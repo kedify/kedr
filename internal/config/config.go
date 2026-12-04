@@ -108,6 +108,7 @@ type Config struct {
 	CPULimitRatio        float64  `json:"-" yaml:"-"`
 	MinimumHistoryHours  float64  `json:"-" yaml:"-"`
 	ReleaseHistory       int      `json:"-" yaml:"-"`
+	RuntimeGuidance      bool     `json:"-" yaml:"-"`
 	ClassifyWorkloads    bool     `json:"-" yaml:"-"`
 	DetectMemoryLeaks    bool     `json:"-" yaml:"-"`
 	MemoryBufferPercent  float64  `json:"-" yaml:"-"`

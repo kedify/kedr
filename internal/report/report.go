@@ -197,9 +197,9 @@ func renderTable(report model.Report, cfg *config.Config, color, includeLive boo
 		}
 		var output strings.Builder
 		fmt.Fprintf(&output, "Kedify Recommender — %s\n\nQuery history: %g hours; minimum sizing history: %g hours; native CPU/memory scrape samples\n%s", cfg.Strategy, cfg.HistoryDuration, cfg.MinimumHistoryHours, warning)
-		if includeLive && cfg.Explain {
+		if (includeLive && cfg.Explain) || cfg.RuntimeGuidance {
 			for _, scan := range report.Scans {
-				if note := liveEvidenceNotes(scan.Object); note != "" {
+				if note := liveEvidenceNotes(scan.Object, includeLive && cfg.Explain); note != "" {
 					fmt.Fprintf(&output, "\n%s/%s/%s: %s", scan.Object.Namespace, scan.Object.Name, scan.Object.Container, note)
 				}
 			}
@@ -212,7 +212,7 @@ func renderTable(report model.Report, cfg *config.Config, color, includeLive boo
 	for i, s := range report.Scans {
 		hasOOM := cfg.UseOOMKillData && latestOOM(s) > 0
 		hasLeak := cfg.DetectMemoryLeaks && hasPotentialMemoryLeak(s)
-		if !cfg.Full && !hasTableChange(s) && !hasOOM && !hasLeak && (!cfg.ClassifyWorkloads || len(featureNames(s)) == 0) {
+		if !cfg.Full && len(s.Object.RuntimeGuidance) == 0 && !hasTableChange(s) && !hasOOM && !hasLeak && (!cfg.ClassifyWorkloads || len(featureNames(s)) == 0) {
 			continue
 		}
 		visible = append(visible, i)
@@ -321,14 +321,17 @@ func renderTable(report model.Report, cfg *config.Config, color, includeLive boo
 	if len(visible) == 0 && len(report.Scans) > 0 {
 		table = title + "No resource changes to display. Use --full to show all rows."
 	}
-	if !cfg.Explain {
+	if !cfg.Explain && !cfg.RuntimeGuidance {
 		return table
 	}
 	var notes strings.Builder
 	for _, i := range visible {
 		scan := report.Scans[i]
-		text := scanNotes(scan, tableQuantity)
-		if live := liveEvidenceNotes(scan.Object); includeLive && live != "" {
+		text := ""
+		if cfg.Explain {
+			text = scanNotes(scan, tableQuantity)
+		}
+		if live := liveEvidenceNotes(scan.Object, includeLive && cfg.Explain); live != "" {
 			if text != "" {
 				text += "; "
 			}

@@ -323,3 +323,92 @@ func TestPendingResizeWithoutAppliedStatusDoesNotIntroduceCap(t *testing.T) {
 		t.Fatalf("pending applied limit became known-unset: %+v", c.CPU.CurrentLimit)
 	}
 }
+
+func TestGPUAllocation(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		limits  corev1.ResourceList
+		count   float64
+		profile string
+	}{
+		{"AMD partition", corev1.ResourceList{"amd.com/cpx_nps4": resource.MustParse("2")}, 2, "amd.com/cpx_nps4"},
+		{"unknown AMD resource", corev1.ResourceList{"amd.com/cpx_unknown": resource.MustParse("1")}, 0, ""},
+		{"AMD whole device", corev1.ResourceList{"amd.com/gpu": resource.MustParse("1")}, 1, "amd.com/gpu"},
+		{"NVIDIA whole devices", corev1.ResourceList{"nvidia.com/gpu": resource.MustParse("2")}, 2, "nvidia.com/gpu"},
+		{"mixed vendors", corev1.ResourceList{"nvidia.com/gpu": resource.MustParse("1"), "amd.com/gpu": resource.MustParse("1")}, 2, "mixed"},
+		{"unrelated extended resource", corev1.ResourceList{"example.org/fpga": resource.MustParse("1")}, 0, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			count, profile := gpuAllocation(tc.limits)
+			if count != tc.count || profile != tc.profile {
+				t.Fatalf("got %g %q; want %g %q", count, profile, tc.count, tc.profile)
+			}
+		})
+	}
+}
+
+func TestPodGPUHold(t *testing.T) {
+	nvidia := corev1.Container{Resources: corev1.ResourceRequirements{Limits: corev1.ResourceList{"nvidia.com/gpu": resource.MustParse("2")}}}
+	amd := corev1.Container{Resources: corev1.ResourceRequirements{Limits: corev1.ResourceList{"amd.com/gpu": resource.MustParse("1")}}}
+	claim := corev1.Container{Resources: corev1.ResourceRequirements{Claims: []corev1.ResourceClaim{{Name: "device"}}}}
+	for _, tc := range []struct {
+		name string
+		pod  corev1.Pod
+		want string
+	}{
+		{"shared GPU", corev1.Pod{Spec: corev1.PodSpec{Containers: []corev1.Container{nvidia}, InitContainers: []corev1.Container{{Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{"nvidia.com/gpu.shared": resource.MustParse("1")}}}}}}, "mixed"},
+		{"AMD partition alongside whole", corev1.Pod{Spec: corev1.PodSpec{Containers: []corev1.Container{amd, {Resources: corev1.ResourceRequirements{Limits: corev1.ResourceList{"amd.com/cpx_nps4": resource.MustParse("1")}}}}}}, "mixed"},
+		{"third vendor", corev1.Pod{Spec: corev1.PodSpec{Containers: []corev1.Container{nvidia, {Resources: corev1.ResourceRequirements{Limits: corev1.ResourceList{"vendor.test/accelerator": resource.MustParse("1")}}}}}}, "mixed"},
+		{"fractional GPU", corev1.Pod{Spec: corev1.PodSpec{Containers: []corev1.Container{{Resources: corev1.ResourceRequirements{Limits: corev1.ResourceList{"nvidia.com/gpu": resource.MustParse("1.5")}}}}}}, "mixed"},
+		{"unequal GPU request and limit", corev1.Pod{Spec: corev1.PodSpec{Containers: []corev1.Container{{Resources: corev1.ResourceRequirements{Limits: nvidia.Resources.Limits, Requests: corev1.ResourceList{"nvidia.com/gpu": resource.MustParse("1")}}}}}}, "mixed"},
+		{"status resource claim", corev1.Pod{Spec: corev1.PodSpec{Containers: []corev1.Container{nvidia}}, Status: corev1.PodStatus{ResourceClaimStatuses: []corev1.PodResourceClaimStatus{{Name: "claim"}}}}, "dra"},
+		{"plain", corev1.Pod{Spec: corev1.PodSpec{Containers: []corev1.Container{nvidia}}}, ""},
+		{"mixed sibling", corev1.Pod{Spec: corev1.PodSpec{Containers: []corev1.Container{nvidia, amd}}}, "mixed"},
+		{"mixed init", corev1.Pod{Spec: corev1.PodSpec{Containers: []corev1.Container{nvidia}, InitContainers: []corev1.Container{amd}}}, "mixed"},
+		{"status only", corev1.Pod{Spec: corev1.PodSpec{Containers: []corev1.Container{nvidia}}, Status: corev1.PodStatus{ExtendedResourceClaimStatus: &corev1.PodExtendedResourceClaimStatus{ResourceClaimName: "claim"}}}, "dra"},
+		{"init claim", corev1.Pod{Spec: corev1.PodSpec{InitContainers: []corev1.Container{claim}}}, "dra"},
+		{"pod claim", corev1.Pod{Spec: corev1.PodSpec{ResourceClaims: []corev1.PodResourceClaim{{Name: "claim"}}}}, "dra"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := podGPUHold(&tc.pod); got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestObserveJVMRestartBackoff(t *testing.T) {
+	loader := NewLoader(config.Default("simple"))
+	now := metav1.Now()
+	for _, tc := range []struct {
+		name, marker, reason string
+		running              bool
+		restarts, want       int32
+		oom                  bool
+	}{
+		{"marked current backoff", "app", "CrashLoopBackOff", false, 4, 4, false},
+		{"marked backoff with known OOM", "app", "CrashLoopBackOff", false, 4, 4, true},
+		{"image pull failure after restart", "app", "ImagePullBackOff", false, 4, 0, false},
+		{"recovered", "app", "", true, 4, 0, false},
+		{"other marked container", "sidecar", "CrashLoopBackOff", false, 4, 0, false},
+		{"new container", "app", "ContainerCreating", false, 0, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state := corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: tc.reason}}
+			if tc.running {
+				state = corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: now}}
+			}
+			pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "insights-step6-startup", Namespace: "insights-step6", UID: "pod-uid", CreationTimestamp: now, Annotations: map[string]string{"insights.kedify.io/jvm-container": tc.marker}}, Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "app"}}}, Status: corev1.PodStatus{Phase: corev1.PodRunning, ContainerStatuses: []corev1.ContainerStatus{{Name: "app", State: state, RestartCount: tc.restarts, LastTerminationState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Reason: "Error", ExitCode: 137, FinishedAt: now}}}}}}
+			if tc.oom {
+				pod.Status.ContainerStatuses[0].LastTerminationState.Terminated.Reason = "OOMKilled"
+			}
+			object, err := loader.Observe(t.Context(), Clients{Typed: fake.NewSimpleClientset(pod)}, loader.fromStandalonePod(nil, pod)[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(object.Pods) != 1 || object.Pods[0].JVMBackoffRestarts != tc.want || (len(object.OOMKills) > 0) != tc.oom {
+				t.Fatalf("incorrect live JVM status: pods=%+v OOM kills=%+v", object.Pods, object.OOMKills)
+			}
+		})
+	}
+}

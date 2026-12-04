@@ -9,6 +9,7 @@ import (
 	"sort"
 
 	"github.com/kedify/recommender/analysis"
+	"github.com/kedify/recommender/runtimeguidance"
 )
 
 type ResourceType string
@@ -80,6 +81,10 @@ func EmptyAllocations() Allocations {
 }
 
 type Pod struct {
+	GPUCount           float64     `json:"-" yaml:"-"`
+	GPUProfile         string      `json:"-" yaml:"-"`
+	JVMExpected        bool        `json:"-" yaml:"-"`
+	JVMBackoffRestarts int32       `json:"-" yaml:"-"`
 	Name               string      `json:"name" yaml:"name"`
 	Deleted            bool        `json:"deleted" yaml:"deleted"`
 	UID                string      `json:"-" yaml:"-"`
@@ -164,6 +169,7 @@ type PodFailureObservation struct {
 }
 
 type Object struct {
+	RuntimeGuidance []runtimeguidance.Finding           `json:"runtimeGuidance,omitempty" yaml:"runtimeGuidance,omitempty"`
 	LivePodFailures []PodFailureObservation             `json:"-" yaml:"-"`
 	Classification  *analysis.ClassificationObservation `json:"-" yaml:"-"`
 	Cluster         *string                             `json:"cluster" yaml:"cluster"`
@@ -184,6 +190,7 @@ type Object struct {
 	GroupedJobs                 []string           `json:"-" yaml:"-"`
 	GroupingExpr                string             `json:"-" yaml:"-"`
 	Release                     string             `json:"-" yaml:"-"`
+	InventoryObservedAt         int64              `json:"-" yaml:"-"`
 	ObservedAt                  int64              `json:"-" yaml:"-"`
 	ReleaseStartedAt            int64              `json:"-" yaml:"-"`
 	RollbackIntervalStart       int64              `json:"-" yaml:"-"`

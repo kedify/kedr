@@ -156,10 +156,21 @@ func Run(ctx context.Context, cfg *config.Config) error {
 				}
 				inventoryTime := time.Since(started)
 				started = time.Now()
+				// Runtime guidance needs every live revision, including Pods
+				// outside the requested release-history display and fallback window.
+				live := object
 				object = state.prom.HistoricalPods(groupCtx, object)
 				historyTime := time.Since(started)
 				started = time.Now()
 				metrics, metricWarnings := state.prom.Gather(groupCtx, object)
+				if cfg.RuntimeGuidance {
+					findings, err := state.prom.RuntimeGuidance(groupCtx, live, metrics)
+					object.RuntimeGuidance = findings
+					if err != nil {
+						object.Warnings = append(object.Warnings, "RuntimeEvidenceUnavailable")
+						log.Warnf("Runtime evidence for %s/%s/%s: %v", object.Namespace, object.Name, object.Container, err)
+					}
+				}
 				metricsTime := time.Since(started)
 				object.Warnings = append(object.Warnings, metricWarnings...)
 				started = time.Now()

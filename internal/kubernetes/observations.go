@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/kedify/kedr/internal/model"
 	"github.com/kedify/recommender/analysis"
@@ -33,6 +34,7 @@ func templateHash(template corev1.PodTemplateSpec) string {
 func (l *Loader) Observe(ctx context.Context, clients Clients, object model.Object) (model.Object, error) {
 	object.Pods = []model.Pod{}
 	object.InventoryAvailable = false
+	object.InventoryObservedAt = 0
 	if object.UID == "" {
 		return object, nil
 	}
@@ -162,6 +164,7 @@ func (l *Loader) Observe(ctx context.Context, clients Clients, object model.Obje
 		items = listed.Items
 	}
 	object.InventoryAvailable = true
+	object.InventoryObservedAt = time.Now().UnixMilli()
 	currentReleases := map[string]bool{}
 	for _, pod := range items {
 		release := object.Release
@@ -197,7 +200,13 @@ func (l *Loader) Observe(ctx context.Context, clients Clients, object model.Obje
 		deleted := pod.DeletionTimestamp != nil || pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed
 		failure := model.PodFailureObservation{PodName: pod.Name, PodUID: string(pod.UID), Release: release,
 			Evicted: pod.Status.Phase == corev1.PodFailed && pod.Status.Reason == "Evicted"}
-		p := model.Pod{Name: pod.Name, UID: string(pod.UID), Release: release, CreatedAt: pod.CreationTimestamp.UnixMilli(), Deleted: deleted, Image: container.Image, Allocations: allocations(*container)}
+		gpuCount, gpuProfile := gpuAllocation(container.Resources.Limits)
+		if gpuCount > 0 {
+			if hold := podGPUHold(&pod); hold != "" {
+				gpuProfile = hold
+			}
+		}
+		p := model.Pod{GPUCount: gpuCount, GPUProfile: gpuProfile, JVMExpected: pod.Annotations["insights.kedify.io/jvm-container"] == object.Container, Name: pod.Name, UID: string(pod.UID), Release: release, CreatedAt: pod.CreationTimestamp.UnixMilli(), Deleted: deleted, Image: container.Image, Allocations: allocations(*container)}
 		// Without applied status, an active resize leaves the current settings unknown.
 		if pod.Status.Resize != "" || slices.ContainsFunc(pod.Status.Conditions, func(c corev1.PodCondition) bool { //nolint:staticcheck // older kubelets expose resize state only here
 			return c.Status == corev1.ConditionTrue && (c.Type == corev1.PodResizePending || c.Type == corev1.PodResizeInProgress)
@@ -212,6 +221,9 @@ func (l *Loader) Observe(ctx context.Context, clients Clients, object model.Obje
 		for _, status := range pod.Status.ContainerStatuses {
 			if status.Name != object.Container {
 				continue
+			}
+			if p.JVMExpected && status.State.Waiting != nil && status.State.Waiting.Reason == "CrashLoopBackOff" && status.RestartCount > 0 {
+				p.JVMBackoffRestarts = status.RestartCount
 			}
 			recordContainerFailure(&failure, status)
 			if status.Resources != nil {
@@ -292,4 +304,80 @@ func (l *Loader) Observe(ctx context.Context, clients Clients, object model.Obje
 	}
 	sort.Slice(object.Pods, func(i, j int) bool { return object.Pods[i].Name < object.Pods[j].Name })
 	return object, nil
+}
+
+// A Pod can acquire a DRA-backed extended resource through status alone.
+func podGPUHold(pod *corev1.Pod) string {
+	if len(pod.Spec.ResourceClaims) > 0 || len(pod.Status.ResourceClaimStatuses) > 0 || pod.Status.ExtendedResourceClaimStatus != nil {
+		return "dra"
+	}
+	// Inspect every extended request and limit, including init containers. Device
+	// plugin names alone cannot prove a whole-device scope when other resources coexist.
+	var first corev1.ResourceName
+	for _, containers := range [][]corev1.Container{pod.Spec.Containers, pod.Spec.InitContainers} {
+		for _, c := range containers {
+			if len(c.Resources.Claims) > 0 {
+				return "dra"
+			}
+			for _, resources := range []corev1.ResourceList{c.Resources.Requests, c.Resources.Limits} {
+				for name, quantity := range resources {
+					if !strings.Contains(string(name), "/") || quantity.Sign() <= 0 {
+						continue
+					}
+					if (first != "" && name != first) || quantity.CmpInt64(quantity.Value()) != 0 {
+						return "mixed"
+					}
+					first = name
+				}
+			}
+			for name, request := range c.Resources.Requests {
+				if isGPUResource(string(name)) && request.Sign() > 0 && request.Cmp(c.Resources.Limits[name]) != 0 {
+					return "mixed"
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// AMD mixed resource naming encodes both compute and memory partition modes.
+func amdPartitionResource(name string) bool {
+	profile, ok := strings.CutPrefix(name, "amd.com/")
+	if !ok {
+		return false
+	}
+	compute, memory, ok := strings.Cut(profile, "_")
+	if !ok {
+		return false
+	}
+	switch compute {
+	case "spx", "dpx", "tpx", "qpx", "cpx":
+		switch memory {
+		case "nps1", "nps2", "nps4", "nps8":
+			return true
+		}
+	}
+	return false
+}
+
+func isGPUResource(name string) bool {
+	return name == "nvidia.com/gpu" || name == "amd.com/gpu" || amdPartitionResource(name) || strings.HasPrefix(name, "nvidia.com/mig-")
+}
+
+func gpuAllocation(limits corev1.ResourceList) (float64, string) {
+	var gpuCount float64
+	gpuProfile := ""
+	for name, quantity := range limits {
+		res := string(name)
+		if quantity.Sign() > 0 && isGPUResource(res) {
+			gpuCount += quantity.AsApproximateFloat64()
+			if gpuProfile != "" {
+				gpuProfile = "mixed"
+			} else {
+				gpuProfile = res
+			}
+		}
+	}
+
+	return gpuCount, gpuProfile
 }
