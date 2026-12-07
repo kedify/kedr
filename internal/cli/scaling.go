@@ -162,7 +162,7 @@ func scalingCommand() *cobra.Command {
 	f.StringVarP(&cluster, "context", "c", "", "Kubernetes context")
 	f.StringVar(&cluster, "cluster", "", "Alias for --context")
 	f.DurationVar(&duration, "observe", 0, "Live observation window")
-	f.DurationVar(&interval, "interval", 10*time.Second, "Interval between reads")
+	f.DurationVar(&interval, "interval", 10*time.Second, "Interval between read starts. Allow headroom for API latency. Use 5s for short Redis wait objectives.")
 	f.BoolVar(&jsonOutput, "json", false, "Print the decision and measured evidence as JSON")
 	return cmd
 }
