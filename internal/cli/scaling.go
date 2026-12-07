@@ -61,7 +61,9 @@ func scalingCommand() *cobra.Command {
 		}
 		var history scaling.Input
 		end := time.Now().Add(duration)
+	observe:
 		for {
+			next := time.Now().Add(interval)
 			ctx, cancel := context.WithTimeout(cmd.Context(), 15*time.Second)
 			samples, err := scaling.Collect(ctx, read, ns, args[0], operatorNamespace, time.Now)
 			if err == nil {
@@ -69,25 +71,35 @@ func scalingCommand() *cobra.Command {
 			}
 			cancel()
 			switch {
-			case err != nil && (duration == 0 || len(history.Samples) == 0 || cmd.Context().Err() != nil):
+			case cmd.Context().Err() != nil && len(history.Samples) > 0:
+				break observe
+			case err != nil && (duration == 0 || len(history.Samples) == 0):
 				return err
 			case err != nil:
 				// A failed pass breaks continuity. A later successful read may
 				// start a new window; the last failed pass yields a hold.
-				const issue = "Scoped ScaledObject inventory could not be read"
+				issue := "Scoped ScaledObject inventory could not be read"
+				switch {
+				case errors.Is(err, scaling.ErrForbidden):
+					issue = "Scoped ScaledObject inventory read was denied"
+				case errors.Is(err, context.DeadlineExceeded):
+					issue = "Scoped ScaledObject inventory read timed out"
+				case errors.Is(err, scaling.ErrNotFound):
+					issue = "Scoped ScaledObject inventory was not found"
+				}
 				history.Append(scaling.Snapshot{Config: history.Config, Sample: scaling.Sample{At: time.Now().UnixMilli(), ControllerIssue: issue, Issue: issue}})
 			case len(samples) != 1:
 				return fmt.Errorf("scoped ScaledObject %s/%s is missing or excluded", ns, args[0])
 			default:
 				history.Append(samples[0])
 			}
-			if time.Now().Add(interval).After(end) {
+			if next.After(end) || time.Now().After(end) {
 				break
 			}
 			select {
 			case <-cmd.Context().Done():
-				return cmd.Context().Err()
-			case <-time.After(interval):
+				break observe
+			case <-time.After(time.Until(next)):
 			}
 		}
 		findings := scaling.Findings(history, time.Now())
@@ -98,7 +110,7 @@ func scalingCommand() *cobra.Command {
 			_, err = fmt.Fprintln(cmd.OutOrStdout(), "No supported finding in the observed window.")
 			return err
 		}
-		for _, result := range findings {
+		for i, result := range findings {
 			change := ""
 			if result.Remove {
 				change = result.Field + " · remove explicit value\n"
@@ -120,9 +132,12 @@ func scalingCommand() *cobra.Command {
 				if c.Controller != "" {
 					scope += "\n" + c.ControllerKind + " " + c.Controller
 				}
-				if c.Version != "" {
-					scope += " · KEDA " + c.Version
-				}
+			}
+			if result.Config.Version != "" {
+				scope += " · KEDA " + result.Config.Version
+			}
+			if i > 0 {
+				scope = "\n" + scope
 			}
 			if result.From > 0 && result.To > 0 {
 				scope += "\nObserved " + time.UnixMilli(result.From).UTC().Format(time.RFC3339) + " – " + time.UnixMilli(result.To).UTC().Format(time.RFC3339)
