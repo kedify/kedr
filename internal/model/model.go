@@ -81,20 +81,21 @@ func EmptyAllocations() Allocations {
 }
 
 type Pod struct {
-	GPUCount           float64     `json:"-" yaml:"-"`
-	GPUProfile         string      `json:"-" yaml:"-"`
-	JVMExpected        bool        `json:"-" yaml:"-"`
-	JVMBackoffRestarts int32       `json:"-" yaml:"-"`
-	Name               string      `json:"name" yaml:"name"`
-	Deleted            bool        `json:"deleted" yaml:"deleted"`
-	UID                string      `json:"-" yaml:"-"`
-	Release            string      `json:"-" yaml:"-"`
-	CreatedAt          int64       `json:"-" yaml:"-"`
-	ContainerStartedAt int64       `json:"-" yaml:"-"`
-	ContainerID        string      `json:"-" yaml:"-"`
-	EndedAt            int64       `json:"-" yaml:"-"`
-	Image              string      `json:"-" yaml:"-"`
-	Allocations        Allocations `json:"-" yaml:"-"`
+	CPURequests        map[string]float64 `json:"-" yaml:"-"`
+	GPUCount           float64            `json:"-" yaml:"-"`
+	GPUProfile         string             `json:"-" yaml:"-"`
+	JVMExpected        bool               `json:"-" yaml:"-"`
+	JVMBackoffRestarts int32              `json:"-" yaml:"-"`
+	Name               string             `json:"name" yaml:"name"`
+	Deleted            bool               `json:"deleted" yaml:"deleted"`
+	UID                string             `json:"-" yaml:"-"`
+	Release            string             `json:"-" yaml:"-"`
+	CreatedAt          int64              `json:"-" yaml:"-"`
+	ContainerStartedAt int64              `json:"-" yaml:"-"`
+	ContainerID        string             `json:"-" yaml:"-"`
+	EndedAt            int64              `json:"-" yaml:"-"`
+	Image              string             `json:"-" yaml:"-"`
+	Allocations        Allocations        `json:"-" yaml:"-"`
 }
 
 // Release describes a ReplicaSet or controller revision, newest first in reports.

@@ -53,7 +53,7 @@ func NewRoot() *cobra.Command {
 		_, err := fmt.Fprintln(cmd.OutOrStdout(), Version)
 		return err
 	}})
-	root.AddCommand(strategyCommand("simple"), strategyCommand("simple_limit"), explainCommand(), newExportPatchCommand(runstore.Default), completionCommand())
+	root.AddCommand(scalingCommand(), strategyCommand("simple"), strategyCommand("simple_limit"), explainCommand(), newExportPatchCommand(runstore.Default), completionCommand())
 	return root
 }
 

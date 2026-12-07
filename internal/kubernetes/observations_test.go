@@ -52,6 +52,9 @@ func TestObserveStandalonePod(t *testing.T) {
 		t.Fatalf("standalone pod identity or inventory lost: %+v", got)
 	}
 	observed := got.Pods[0]
+	if observed.CPURequests["main"] != 25 {
+		t.Fatalf("applied CPU requests: %v", observed.CPURequests)
+	}
 	if observed.Name != pod.Name || observed.UID != got.UID || observed.Release != got.Release || observed.ContainerID != "containerd://current" || observed.ContainerStartedAt != now.Add(-30*time.Minute).UnixMilli() {
 		t.Fatalf("pod/container lifetimes not preserved: %+v", observed)
 	}
@@ -317,6 +320,9 @@ func TestPendingResizeWithoutAppliedStatusDoesNotIntroduceCap(t *testing.T) {
 	object, err := loader.Observe(context.Background(), Clients{Typed: fake.NewSimpleClientset(pod)}, loader.fromStandalonePod(nil, pod)[0])
 	if err != nil {
 		t.Fatal(err)
+	}
+	if object.Pods[0].CPURequests != nil {
+		t.Fatalf("pending resize supplied a denominator: %v", object.Pods[0].CPURequests)
 	}
 	c := strategy.Input(cfg, strategy.Metrics{}, object).Containers[0]
 	if c.CPU.CurrentLimit.Available || c.CPU.CurrentLimit.Unset {

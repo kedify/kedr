@@ -207,10 +207,12 @@ func (l *Loader) Observe(ctx context.Context, clients Clients, object model.Obje
 			}
 		}
 		p := model.Pod{GPUCount: gpuCount, GPUProfile: gpuProfile, JVMExpected: pod.Annotations["insights.kedify.io/jvm-container"] == object.Container, Name: pod.Name, UID: string(pod.UID), Release: release, CreatedAt: pod.CreationTimestamp.UnixMilli(), Deleted: deleted, Image: container.Image, Allocations: allocations(*container)}
-		// Without applied status, an active resize leaves the current settings unknown.
-		if pod.Status.Resize != "" || slices.ContainsFunc(pod.Status.Conditions, func(c corev1.PodCondition) bool { //nolint:staticcheck // older kubelets expose resize state only here
+		resizing := pod.Status.Resize != "" || slices.ContainsFunc(pod.Status.Conditions, func(c corev1.PodCondition) bool { //nolint:staticcheck // older kubelets expose resize state only here
 			return c.Status == corev1.ConditionTrue && (c.Type == corev1.PodResizePending || c.Type == corev1.PodResizeInProgress)
-		}) {
+		})
+		p.CPURequests = appliedPodCPURequests(&pod, resizing)
+		// Without applied status, an active resize leaves the current settings unknown.
+		if resizing {
 			for _, r := range []model.ResourceType{model.CPU, model.Memory} {
 				p.Allocations.Requests[r], p.Allocations.Limits[r] = model.Unknown(), model.Unknown()
 			}
@@ -380,4 +382,44 @@ func gpuAllocation(limits corev1.ResourceList) (float64, string) {
 	}
 
 	return gpuCount, gpuProfile
+}
+
+// During a resize, the HPA denominator is the kubelet-applied request. An
+// absent status is usable only when the Pod has no resize in progress.
+func appliedPodCPURequests(p *corev1.Pod, resizing bool) map[string]float64 {
+	if p.Spec.Resources != nil {
+		return nil
+	}
+
+	applied := map[string]float64{}
+	for _, statuses := range [][]corev1.ContainerStatus{p.Status.ContainerStatuses, p.Status.InitContainerStatuses} {
+		for _, s := range statuses {
+			if s.Resources != nil {
+				applied[s.Name] = float64(s.Resources.Requests.Cpu().MilliValue())
+			}
+		}
+	}
+	out := map[string]float64{}
+	add := func(c corev1.Container) bool {
+		n, ok := applied[c.Name]
+		if !ok {
+			if resizing {
+				return false
+			}
+			n = float64(c.Resources.Requests.Cpu().MilliValue())
+		}
+		out[c.Name] = n
+		return true
+	}
+	for _, c := range p.Spec.Containers {
+		if !add(c) {
+			return nil
+		}
+	}
+	for _, c := range p.Spec.InitContainers {
+		if c.RestartPolicy != nil && *c.RestartPolicy == corev1.ContainerRestartPolicyAlways && !add(c) {
+			return nil
+		}
+	}
+	return out
 }
