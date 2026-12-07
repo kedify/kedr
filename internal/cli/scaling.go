@@ -91,6 +91,13 @@ func scalingCommand() *cobra.Command {
 			case len(samples) != 1:
 				return fmt.Errorf("scoped ScaledObject %s/%s is missing or excluded", ns, args[0])
 			default:
+				c := samples[0].Config
+				if duration > 0 && len(history.Samples) == 0 && c.RedisExtension && c.WaitSeconds > 0 {
+					gap := min(scaling.MaxGap, max(10*time.Second, time.Duration(c.WaitSeconds)*time.Second/2))
+					if interval >= gap {
+						cmd.PrintErrf("The Redis evidence window allows %s between samples. Use a shorter --interval to allow for API latency.\n", gap)
+					}
+				}
 				history.Append(samples[0])
 			}
 			if next.After(end) || time.Now().After(end) {
