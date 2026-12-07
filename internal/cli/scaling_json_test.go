@@ -3,7 +3,9 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/kedify/recommender/scaling"
 )
@@ -31,5 +33,20 @@ func TestScalingReportKeepsLegacyActivationUnits(t *testing.T) {
 		} else if row.Proposed != nil {
 			t.Fatal(b.String())
 		}
+	}
+}
+
+func TestRedisIntervalWarning(t *testing.T) {
+	cmd := scalingCommand()
+	var stderr bytes.Buffer
+	cmd.SetErr(&stderr)
+	c := scaling.Config{RedisExtension: true, WaitSeconds: 20}
+	warnRedisInterval(cmd, c, 5*time.Second)
+	if stderr.Len() != 0 {
+		t.Fatal(stderr.String())
+	}
+	warnRedisInterval(cmd, c, 10*time.Second)
+	if !strings.Contains(stderr.String(), "allows 10s between samples") {
+		t.Fatal(stderr.String())
 	}
 }

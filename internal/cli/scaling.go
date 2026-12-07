@@ -91,12 +91,8 @@ func scalingCommand() *cobra.Command {
 			case len(samples) != 1:
 				return fmt.Errorf("scoped ScaledObject %s/%s is missing or excluded", ns, args[0])
 			default:
-				c := samples[0].Config
-				if duration > 0 && len(history.Samples) == 0 && c.RedisExtension && c.WaitSeconds > 0 {
-					gap := min(scaling.MaxGap, max(10*time.Second, time.Duration(c.WaitSeconds)*time.Second/2))
-					if interval >= gap {
-						cmd.PrintErrf("The Redis evidence window allows %s between samples. Use a shorter --interval to allow for API latency.\n", gap)
-					}
+				if duration > 0 && len(history.Samples) == 0 {
+					warnRedisInterval(cmd, samples[0].Config, interval)
 				}
 				history.Append(samples[0])
 			}
@@ -172,6 +168,12 @@ func scalingCommand() *cobra.Command {
 	f.DurationVar(&interval, "interval", 10*time.Second, "Interval between read starts. Allow headroom for API latency. Use 5s for short Redis wait objectives.")
 	f.BoolVar(&jsonOutput, "json", false, "Print the decision and measured evidence as JSON")
 	return cmd
+}
+
+func warnRedisInterval(cmd *cobra.Command, c scaling.Config, interval time.Duration) {
+	if gap := c.RedisActivationMaxGap(); c.RedisExtension && gap > 0 && interval >= gap {
+		cmd.PrintErrf("The Redis evidence window allows %s between samples. Use a shorter --interval to allow for API latency.\n", gap)
+	}
 }
 
 // Keep the original top-level fields specific to the Redis activation extension.
