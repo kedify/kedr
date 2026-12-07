@@ -41,6 +41,8 @@ func TestRedisIntervalWarning(t *testing.T) {
 	var stderr bytes.Buffer
 	cmd.SetErr(&stderr)
 	c := scaling.Config{RedisExtension: true, WaitSeconds: 20}
+	warnRedisInterval(cmd, scaling.Config{RedisExtension: false, WaitSeconds: 20}, scaling.MaxGap)
+	warnRedisInterval(cmd, scaling.Config{RedisExtension: true, WaitSeconds: 0}, scaling.MaxGap)
 	warnRedisInterval(cmd, c, 5*time.Second)
 	if stderr.Len() != 0 {
 		t.Fatal(stderr.String())
