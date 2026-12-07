@@ -207,10 +207,22 @@ func (l *Loader) Observe(ctx context.Context, clients Clients, object model.Obje
 			}
 		}
 		p := model.Pod{GPUCount: gpuCount, GPUProfile: gpuProfile, JVMExpected: pod.Annotations["insights.kedify.io/jvm-container"] == object.Container, Name: pod.Name, UID: string(pod.UID), Release: release, CreatedAt: pod.CreationTimestamp.UnixMilli(), Deleted: deleted, Image: container.Image, Allocations: allocations(*container)}
+		if pod.Spec.Resources == nil {
+			p.CPURequests = make(map[string]float64, len(pod.Spec.Containers))
+			for _, c := range pod.Spec.Containers {
+				p.CPURequests[c.Name] = float64(c.Resources.Requests.Cpu().MilliValue())
+			}
+			for _, c := range pod.Spec.InitContainers {
+				if c.RestartPolicy != nil && *c.RestartPolicy == corev1.ContainerRestartPolicyAlways {
+					p.CPURequests[c.Name] = float64(c.Resources.Requests.Cpu().MilliValue())
+				}
+			}
+		}
 		// Without applied status, an active resize leaves the current settings unknown.
 		if pod.Status.Resize != "" || slices.ContainsFunc(pod.Status.Conditions, func(c corev1.PodCondition) bool { //nolint:staticcheck // older kubelets expose resize state only here
 			return c.Status == corev1.ConditionTrue && (c.Type == corev1.PodResizePending || c.Type == corev1.PodResizeInProgress)
 		}) {
+			p.CPURequests = nil
 			for _, r := range []model.ResourceType{model.CPU, model.Memory} {
 				p.Allocations.Requests[r], p.Allocations.Limits[r] = model.Unknown(), model.Unknown()
 			}
