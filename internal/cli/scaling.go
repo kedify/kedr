@@ -55,11 +55,18 @@ func scalingCommand() *cobra.Command {
 			defer func() { _ = stream.Close() }()
 			return scaling.Decode(stream, out)
 		}
+		var sampler scaling.HTTPSampler
+		fetch := func(ctx context.Context, p scaling.HTTPPod, path string, out any) error {
+			return read(ctx, "/api/v1/namespaces/"+operatorNamespace+"/pods/"+p.Name+":9090/proxy"+path, out)
+		}
 		var history scaling.Input
 		end := time.Now().Add(duration)
 		for {
 			ctx, cancel := context.WithTimeout(cmd.Context(), 15*time.Second)
 			samples, err := scaling.Collect(ctx, read, ns, args[0], operatorNamespace, time.Now)
+			if err == nil {
+				sampler.Collect(ctx, read, fetch, operatorNamespace, samples, time.Now)
+			}
 			cancel()
 			switch {
 			case err != nil && (duration == 0 || len(history.Samples) == 0 || cmd.Context().Err() != nil):
@@ -120,6 +127,12 @@ func scalingCommand() *cobra.Command {
 			if result.From > 0 && result.To > 0 {
 				scope += "\nObserved " + time.UnixMilli(result.From).UTC().Format(time.RFC3339) + " – " + time.UnixMilli(result.To).UTC().Format(time.RFC3339)
 			}
+			if d := result.Latest.HTTPDemand; d != nil {
+				scope += "\n" + d.Summary()
+				if !d.Verified {
+					scope += " Coverage unverified."
+				}
+			}
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s\n%s%s\n%s\n", scope, change, result.Reason, result.Next)
 			if err != nil {
 				return err
@@ -131,7 +144,8 @@ func scalingCommand() *cobra.Command {
 	f.StringVar(&operatorNamespace, "keda-namespace", "keda", "Namespace of the KEDA operator")
 	f.StringVarP(&ns, "namespace", "n", "", "Namespace containing the ScaledObject")
 	f.StringVarP(&kubeconfig, "kubeconfig", "k", "", "Path to kubeconfig")
-	f.StringVar(&cluster, "context", "", "Kubernetes context")
+	f.StringVarP(&cluster, "context", "c", "", "Kubernetes context")
+	f.StringVar(&cluster, "cluster", "", "Alias for --context")
 	f.DurationVar(&duration, "observe", 0, "Live observation window")
 	f.DurationVar(&interval, "interval", 10*time.Second, "Interval between reads")
 	f.BoolVar(&jsonOutput, "json", false, "Print the decision and measured evidence as JSON")
