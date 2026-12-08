@@ -87,6 +87,9 @@ CPU utilization, partition-bounded Kafka lag, verified managed HTTP and a single
 
 For a zero-minimum Redis workload, repeated singleton waits can suggest waking on one item. After three comparable cold returns, a cooldown review can show how many seconds would have covered the observed gaps and the extra time a worker could stay warm. Both changes are optional.
 
+A measured delay across three irregular cold returns can also support keeping one worker warm on a verified Redis list, RabbitMQ ready queue or supported Kafka lag trigger. The review shows observed idle cost. A whole-pod CPU trigger can support lowering a minimum of two or more by one after three changing load periods of at least five minutes each. Check the separate availability warning before trying a lower floor.
+
+
 ```sh
 kedr scaling my-worker --namespace my-app --context my-cluster --observe=12m --interval=5s
 ```

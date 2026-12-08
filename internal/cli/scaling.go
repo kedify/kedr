@@ -148,6 +148,9 @@ func scalingCommand() *cobra.Command {
 			if result.Confidence != nil {
 				scope += fmt.Sprintf("\nConfidence %d/100 · %s", *result.Confidence, result.ConfidenceReason)
 			}
+			if result.Warning != "" {
+				scope += "\nWarning: " + result.Warning
+			}
 			if d := result.Latest.HTTPDemand; d != nil {
 				scope += "\n" + d.Summary()
 				if !d.Verified {
