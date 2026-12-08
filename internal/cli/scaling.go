@@ -145,6 +145,12 @@ func scalingCommand() *cobra.Command {
 			if result.From > 0 && result.To > 0 {
 				scope += "\nObserved " + time.UnixMilli(result.From).UTC().Format(time.RFC3339) + " – " + time.UnixMilli(result.To).UTC().Format(time.RFC3339)
 			}
+			if result.Confidence != nil {
+				scope += fmt.Sprintf("\nConfidence %d/100 · %s", *result.Confidence, result.ConfidenceReason)
+			}
+			if result.Warning != "" {
+				scope += "\nWarning: " + result.Warning
+			}
 			if d := result.Latest.HTTPDemand; d != nil {
 				scope += "\n" + d.Summary()
 				if !d.Verified {
@@ -165,7 +171,7 @@ func scalingCommand() *cobra.Command {
 	f.StringVarP(&cluster, "context", "c", "", "Kubernetes context")
 	f.StringVar(&cluster, "cluster", "", "Alias for --context")
 	f.DurationVar(&duration, "observe", 0, "Live observation window")
-	f.DurationVar(&interval, "interval", 10*time.Second, "Interval between read starts. Allow headroom for API latency. Use 5s for short Redis wait objectives.")
+	f.DurationVar(&interval, "interval", 10*time.Second, "Interval between read starts. Allow headroom for API latency. Use 5s for short Redis polling intervals.")
 	f.BoolVar(&jsonOutput, "json", false, "Print the decision and measured evidence as JSON")
 	return cmd
 }
