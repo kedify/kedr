@@ -9,8 +9,8 @@ import (
 	"sort"
 
 	"github.com/kedify/recommender/analysis"
-	"github.com/kedify/recommender/runtimeguidance"
 	"github.com/kedify/recommender/batch"
+	"github.com/kedify/recommender/runtimeguidance"
 )
 
 type ResourceType string

@@ -332,17 +332,19 @@ func renderTable(report model.Report, cfg *config.Config, color, includeLive boo
 		if cfg.Explain || scan.Batch != nil {
 			text = scanNotes(scan, tableQuantity)
 		}
-		if live := liveScanNotes(scan, includeLive && cfg.Explain); live != "" {
-			if text != "" {
-				text += "; "
+		if cfg.Explain || cfg.RuntimeGuidance {
+			if live := liveScanNotes(scan, includeLive && cfg.Explain); live != "" {
+				if text != "" {
+					text += "; "
+				}
+				text += live
 			}
-			text += live
 		}
 		if text != "" {
 			fmt.Fprintf(&notes, "\n%s/%s/%s: %s", scan.Object.Namespace, scan.Object.Name, scan.Object.Container, text)
 		}
 	}
-	if !cfg.Explain {
+	if !cfg.Explain && !cfg.RuntimeGuidance {
 		return table + notes.String()
 	}
 	return table + "\nDiff columns: total request change across current pods. Requests and limits are per container. OOM rows with no current pods show the per-container memory change. Values are rounded for display." + notes.String() + fmt.Sprintf("\n%d points - %s", report.Score, report.ScoreLetter())
