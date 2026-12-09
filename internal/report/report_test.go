@@ -12,6 +12,7 @@ import (
 	"github.com/kedify/kedr/internal/model"
 	"github.com/kedify/kedr/internal/resource"
 	"github.com/kedify/recommender/analysis"
+	"github.com/kedify/recommender/batch"
 )
 
 func fixture() model.Report {
@@ -448,5 +449,40 @@ func TestIneligibleCurrentReleaseIsNotLabeledAsSizingSource(t *testing.T) {
 	text := scanNotes(r.Scans[0], tableQuantity)
 	if !strings.Contains(text, "current release: app-current") || strings.Contains(text, "sizing release") {
 		t.Fatalf("ineligible rollout was labeled as a sizing source: %s", text)
+	}
+}
+
+func TestTableRetainsHeldBatchAndShowsCompletionTradeoff(t *testing.T) {
+	cfg := config.Default("simple")
+	r := fixture()
+	b := &batch.Review{Failed: 1, MissingUsage: 1, Reason: "Investigate the deadline."}
+	r.Scans[0].Batch = b
+	r.Scans[0].Recommended = model.Recommendation{}
+	out, err := Render(r, cfg, false)
+	if err != nil || !strings.Contains(out, "1 failed") || !strings.Contains(out, b.Reason) {
+		t.Fatalf("held batch: %s (%v)", out, err)
+	}
+	b.ProposedRequest = 100
+	b.FastestMS = 12000
+	b.SlowestMS = 15000
+	b.Tradeoff = "Scheduling may take longer."
+	out, err = Render(r, cfg, false)
+	if err != nil || !strings.Contains(out, "12.0–15.0s") || !strings.Contains(out, b.Tradeoff) {
+		t.Fatalf("completion tradeoff: %s (%v)", out, err)
+	}
+}
+
+func TestBatchExportHasUnknownInventory(t *testing.T) {
+	r := fixture()
+	r.Scans = r.Scans[:1]
+	r.Scans[0].Batch = &batch.Review{}
+	cfg := config.Default("simple")
+	csv, err := renderCSV(r, cfg, false)
+	if err != nil || !strings.Contains(csv, ",?,?,") || strings.Contains(csv, ",+0,") {
+		t.Fatalf("batch CSV: %s (%v)", csv, err)
+	}
+	html, err := renderHTML(r, cfg)
+	if err != nil || strings.Count(html, `<td class="count">?</td>`) != 2 || strings.Contains(html, "<code>+0</code>") {
+		t.Fatalf("batch HTML: %s (%v)", html, err)
 	}
 }

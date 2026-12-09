@@ -170,12 +170,28 @@ func (l *Loader) List(ctx context.Context, clients Clients) ([]model.Object, err
 				result = append(result, l.fromDaemonSet(clients.Name, &items.Items[i], hpas)...)
 			}
 		}
+		scaledParents := map[string]string{}
+		if l.enabled("ScaledJob") && clients.Dynamic != nil {
+			jobs, e := l.scaledJobs(ctx, clients, namespace, hpas)
+			if e != nil && !isOptionalAPIError(e) {
+				return nil, e
+			}
+			for _, parent := range jobs {
+				scaledParents[parent.UID] = parent.Name
+			}
+			result = append(result, jobs...)
+		}
 		jobs, jobErr := l.jobs(ctx, clients.Typed, namespace)
 		if jobErr != nil && (l.enabled("Job") || l.enabled("GroupedJob")) {
 			return nil, jobErr
 		}
 		if l.enabled("Job") {
 			for i := range jobs {
+				if ref := metav1.GetControllerOf(&jobs[i]); ref != nil && ref.Kind == "ScaledJob" && ref.APIVersion == "keda.sh/v1alpha1" && ref.UID != "" && ref.Name != "" && scaledParents[string(ref.UID)] == ref.Name {
+					if _, selected := jobs[i].Spec.Template.Labels[batchInputLabel]; selected {
+						continue
+					}
+				}
 				if !ownedByCron(&jobs[i]) && !l.grouped(&jobs[i]) {
 					result = append(result, l.fromJob(clients.Name, &jobs[i], "Job", hpas)...)
 				}
@@ -429,9 +445,15 @@ func (l *Loader) fromDaemonSet(c *string, x *appsv1.DaemonSet, h map[hpaKey]*mod
 	}
 	return out
 }
+
+const batchInputLabel = "insights.kedify.io/batch-input"
+
 func (l *Loader) fromJob(c *string, x *batchv1.Job, kind string, h map[hpaKey]*model.HPA) []model.Object {
 	out := l.objects(c, x.ObjectMeta, kind, selectorString(x.Spec.Selector), x.Spec.Template.Spec.Containers, h)
 	for i := range out {
+		if input, ok := x.Spec.Template.Labels[batchInputLabel]; kind == "Job" && ok {
+			out[i].BatchInput = &input
+		}
 		out[i].Release = "template:" + templateHash(x.Spec.Template)
 		out[i].ObservedGeneration = x.Generation
 	}
@@ -440,6 +462,9 @@ func (l *Loader) fromJob(c *string, x *batchv1.Job, kind string, h map[hpaKey]*m
 func (l *Loader) fromCronJob(c *string, x *batchv1.CronJob, h map[hpaKey]*model.HPA) []model.Object {
 	out := l.objects(c, x.ObjectMeta, "CronJob", "", x.Spec.JobTemplate.Spec.Template.Spec.Containers, h)
 	for i := range out {
+		if input, ok := x.Spec.JobTemplate.Spec.Template.Labels[batchInputLabel]; ok {
+			out[i].BatchInput = &input
+		}
 		out[i].TemplateHash = templateHash(x.Spec.JobTemplate.Spec.Template)
 		out[i].Release = "template:" + out[i].TemplateHash
 		out[i].ObservedGeneration = x.Generation
@@ -537,6 +562,7 @@ func (l *Loader) groupJobs(cluster *string, jobs []batchv1.Job, h map[hpaKey]*mo
 	return out
 }
 
+var scaledJobGVR = schema.GroupVersionResource{Group: "keda.sh", Version: "v1alpha1", Resource: "scaledjobs"}
 var rolloutGVR = schema.GroupVersionResource{Group: "argoproj.io", Version: "v1alpha1", Resource: "rollouts"}
 
 func (l *Loader) rollouts(ctx context.Context, clients Clients, namespace string, h map[hpaKey]*model.HPA) ([]model.Object, error) {
@@ -670,4 +696,36 @@ func contains(values []string, wanted string) bool {
 		}
 	}
 	return false
+}
+
+func (l *Loader) scaledJobs(ctx context.Context, clients Clients, namespace string, h map[hpaKey]*model.HPA) ([]model.Object, error) {
+	items, err := clients.Dynamic.Resource(scaledJobGVR).Namespace(namespace).List(ctx, metav1.ListOptions{LabelSelector: l.selector()})
+	if err != nil {
+		return nil, err
+	}
+	var out []model.Object
+	for _, item := range items.Items {
+		raw, err := json.Marshal(item.Object["spec"])
+		if err != nil {
+			return nil, err
+		}
+		var spec struct {
+			JobTargetRef batchv1.JobSpec `json:"jobTargetRef"`
+		}
+		if err := json.Unmarshal(raw, &spec); err != nil {
+			return nil, err
+		}
+		t := spec.JobTargetRef.Template
+		input, ok := t.Labels[batchInputLabel]
+		if !ok {
+			continue
+		}
+		meta := metav1.ObjectMeta{Name: item.GetName(), Namespace: item.GetNamespace(), UID: item.GetUID(), Generation: item.GetGeneration(), Labels: item.GetLabels(), Annotations: item.GetAnnotations(), CreationTimestamp: item.GetCreationTimestamp()}
+		objects := l.objects(clients.Name, meta, "ScaledJob", "", t.Spec.Containers, h)
+		for i := range objects {
+			objects[i].BatchInput = &input
+		}
+		out = append(out, objects...)
+	}
+	return out, nil
 }

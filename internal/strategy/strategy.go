@@ -10,11 +10,13 @@ import (
 	"github.com/kedify/kedr/internal/config"
 	"github.com/kedify/kedr/internal/model"
 	"github.com/kedify/recommender/analysis"
+	"github.com/kedify/recommender/batch"
 )
 
 type Point struct{ Time, Value float64 }
 
 type Metrics struct {
+	Batch                 *batch.Review
 	OOMCoverageIncomplete bool
 	ClassifyWorkloads     bool
 	Throttling            analysis.CPUThrottlingObservation
@@ -32,6 +34,7 @@ type RawRecommendation struct {
 }
 
 type Result struct {
+	Batch               *batch.Review
 	Resources           map[model.ResourceType]RawRecommendation
 	Analysis            *analysis.Output
 	ReleaseComparisons  []model.ReleaseComparison
@@ -152,6 +155,18 @@ func currentSignal(object model.Object, resource model.ResourceType, limit bool)
 }
 
 func Run(cfg *config.Config, metrics Metrics, object model.Object) (Result, error) {
+	if object.BatchInput != nil {
+		b := metrics.Batch
+		if b == nil {
+			hold := batch.Evaluate(batch.Owner{Target: batch.Target{Namespace: object.Namespace, Kind: object.Kind, Name: object.Name, UID: object.UID, Container: object.Container}, Cohort: batch.Cohort{Input: *object.BatchInput}}, nil, metrics.WindowStart, metrics.EvaluationTime)
+			b = &hold
+		}
+		values := map[model.ResourceType]RawRecommendation{model.CPU: {Request: model.Unknown(), Limit: model.Unknown()}, model.Memory: {Request: model.Unknown(), Limit: model.Unknown(), Info: &b.Reason}}
+		if b.ProposedRequest > 0 {
+			values[model.Memory] = RawRecommendation{Request: model.Number(float64(b.ProposedRequest)), Limit: object.Allocations.Limits[model.Memory], Info: &b.Reason}
+		}
+		return Result{Resources: values, Batch: b}, nil
+	}
 	policy, err := cfg.AnalysisPolicy()
 	if err != nil {
 		return Result{}, err

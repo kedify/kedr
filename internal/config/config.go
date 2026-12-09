@@ -178,7 +178,7 @@ func Default(strategy string) *Config {
 
 var supportedResources = map[string]string{
 	"deployment": "Deployment", "statefulset": "StatefulSet", "daemonset": "DaemonSet",
-	"job": "Job", "cronjob": "CronJob", "groupedjob": "GroupedJob", "rollout": "Rollout",
+	"scaledjob": "ScaledJob", "job": "Job", "cronjob": "CronJob", "groupedjob": "GroupedJob", "rollout": "Rollout",
 	"pod": model.StandalonePodKind, "standalonepod": model.StandalonePodKind, "standalone pod": model.StandalonePodKind,
 }
 

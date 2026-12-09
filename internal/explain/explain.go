@@ -188,7 +188,13 @@ func Build(run runstore.Run, row runstore.Row) Document {
 					card.Delta += fmt.Sprintf(" (%+.1f%%)", 100*delta/current.Value)
 				}
 			}
-			if a != nil && a.DecisionTrace != nil {
+			if b := row.Scan.Batch; b != nil && r == model.Memory && setting == analysis.SettingRequests {
+				card.Outcome = "unavailable"
+				if b.ProposedRequest > 0 {
+					card.Outcome = "recommended"
+				}
+				card.Reason = strings.TrimSpace(b.Reason + " " + b.Tradeoff)
+			} else if a != nil && a.DecisionTrace != nil {
 				card.Source = sourceText(a.DecisionTrace.Source)
 				for _, t := range a.DecisionTrace.Settings {
 					if t.Setting != setting {

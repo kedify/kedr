@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"slices"
 	"sort"
@@ -15,12 +16,27 @@ import (
 	"github.com/kedify/kedr/internal/model"
 	"github.com/kedify/kedr/internal/strategy"
 	"github.com/kedify/recommender/analysis"
+	"github.com/kedify/recommender/batch"
 	"golang.org/x/sync/errgroup"
 )
 
 type sampledSeries struct {
 	labels  map[string]string
 	samples []analysis.Sample
+}
+
+// Keep the fixed-input policy's headroom against the live object as well as the captured limit.
+func liveBatchReview(object model.Object, review batch.Review) *batch.Review {
+	limit := object.Allocations.Limits[model.Memory]
+	if review.ProposedRequest > 0 && (!limit.Set || limit.Unknown || float64(review.ProposedRequest) >= limit.Value) {
+		review.ProposedRequest = 0
+		review.Reason = "Hold because this policy requires a known live memory limit above the proposed request."
+	}
+	if review.Input != *object.BatchInput || review.OwnerGeneration != object.Generation || float64(review.CurrentRequest) != object.Allocations.Requests[model.Memory].Value {
+		review.ProposedRequest = 0
+		review.Reason = "Hold until the collector confirms the live workload generation and template."
+	}
+	return &review
 }
 
 func (c *Client) Gather(ctx context.Context, object model.Object) (strategy.Metrics, []string) {
@@ -32,6 +48,46 @@ func (c *Client) Gather(ctx context.Context, object model.Object) (strategy.Metr
 // GatherWindow collects native observations for an immutable saved interval.
 func (c *Client) GatherWindow(ctx context.Context, object model.Object, start, end time.Time) (strategy.Metrics, []string) {
 	result := strategy.Metrics{ClassifyWorkloads: c.cfg.ClassifyWorkloads, WindowStart: start.UnixMilli(), EvaluationTime: end.UnixMilli()}
+	if object.BatchInput != nil {
+		target := batch.Target{Namespace: object.Namespace, Kind: object.Kind, Name: object.Name, UID: object.UID, Container: object.Container}
+		hold := batch.Evaluate(batch.Owner{Target: target, Cohort: batch.Cohort{Input: *object.BatchInput}}, nil, start.UnixMilli(), end.UnixMilli())
+		result.Batch = &hold
+		selector := fmt.Sprintf(`%s{namespace=%q,workloadKind=%q,workloadName=%q,workloadUID=%q,container=%q%s}`, batch.Metric, target.Namespace, target.Kind, target.Name, target.UID, target.Container, clusterMatcher(c.cfg))
+		var native batch.Native
+		agents := map[string]bool{}
+		for from := start; from.Before(end); {
+			until := minTime(from.Add(6*time.Hour), end)
+			rows, err := c.QuerySamples(ctx, selector, from, until)
+			if err != nil {
+				return result, []string{"BatchHistoryUnavailable"}
+			}
+			for _, row := range rows {
+				if len(row.Values) == 0 {
+					continue
+				}
+				agents[row.Metric["kedify_agent_id"]] = true
+				values := row.Values
+				if row.Metric["observation"] != "observed_memory_bytes" {
+					values = values[len(values)-1:]
+				}
+				for _, point := range values {
+					native.Add(row.Metric, int64(math.Round(point.Time*1000)), point.Value)
+				}
+			}
+			from = until
+		}
+		if len(agents) > 1 {
+			return result, []string{"AmbiguousBatchCluster"}
+		}
+		for _, review := range native.Reviews(start.UnixMilli(), end.UnixMilli()) {
+			if review.Target != target {
+				continue
+			}
+			result.Batch = liveBatchReview(object, review)
+			break
+		}
+		return result, nil
+	}
 	var warnings []string
 	live := livePodsByName(object)
 	verified := make(map[string][]analysis.Series, len(cfsFamilies))

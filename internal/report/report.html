@@ -56,8 +56,8 @@ footer p{margin:8px 0}
 {{if $.ShowCluster}}<td class="identity">{{if .Object.Cluster}}{{.Object.Cluster}}{{end}}</td>{{end}}
 <td class="identity">{{.Object.Namespace}}</td>
 <td class="identity"><code>{{.Object.Name}}</code></td>
-<td class="count">{{.Object.CurrentPods}}</td>
-<td class="count">{{.Object.DeletedPods}}</td>
+<td class="count">{{.CurrentPods}}</td>
+<td class="count">{{.DeletedPods}}</td>
 <td>{{.Object.Kind}}</td>
 <td class="identity"><code>{{.Object.Container}}</code></td>
 {{if $.ShowSeverity}}<td><span class="badge {{.Severity.Class}}"><span aria-hidden="true">{{.Severity.Emoji}}</span> {{.Severity.Label}}</span></td>{{end}}
