@@ -151,6 +151,20 @@ func headers(cfg *config.Config, raw bool) []string {
 	}
 	return append(h, "Notes")
 }
+func podCounts(scan model.Scan) (string, string) {
+	if scan.Batch != nil {
+		return "?", "?"
+	}
+	return strconv.Itoa(scan.Object.CurrentPods()), strconv.Itoa(scan.Object.DeletedPods())
+}
+
+func aggregateRequestDiff(scan model.Scan, r model.ResourceType) string {
+	if scan.Batch != nil {
+		return ""
+	}
+	return diff(scan.Object.Allocations.Requests[r], scan.Recommended.Requests[r], scan.Object.CurrentPods(), resource.Format)
+}
+
 func renderCSV(report model.Report, cfg *config.Config, raw bool) (string, error) {
 	var b bytes.Buffer
 	w := csv.NewWriter(&b)
@@ -158,7 +172,8 @@ func renderCSV(report model.Report, cfg *config.Config, raw bool) (string, error
 		return "", err
 	}
 	for _, scan := range report.Scans {
-		row := []string{scan.Object.Namespace, scan.Object.Name, strconv.Itoa(scan.Object.CurrentPods()), strconv.Itoa(scan.Object.DeletedPods()), scan.Object.Kind, scan.Object.Container}
+		current, old := podCounts(scan)
+		row := []string{scan.Object.Namespace, scan.Object.Name, current, old, scan.Object.Kind, scan.Object.Container}
 		if cfg.ShowClusterName {
 			name := ""
 			if scan.Object.Cluster != nil {
@@ -173,7 +188,7 @@ func renderCSV(report model.Report, cfg *config.Config, raw bool) (string, error
 			if raw {
 				row = append(row, rawValue(scan.Object.Allocations.Requests[r]), rawValue(scan.Recommended.Requests[r].Value), rawValue(scan.Object.Allocations.Limits[r]), rawValue(scan.Recommended.Limits[r].Value))
 			} else {
-				row = append(row, diff(scan.Object.Allocations.Requests[r], scan.Recommended.Requests[r], scan.Object.CurrentPods(), resource.Format), transition(scan.Object.Allocations.Requests[r], scan.Recommended.Requests[r], true, resource.Format), transition(scan.Object.Allocations.Limits[r], scan.Recommended.Limits[r], false, resource.Format))
+				row = append(row, aggregateRequestDiff(scan, r), transition(scan.Object.Allocations.Requests[r], scan.Recommended.Requests[r], true, resource.Format), transition(scan.Object.Allocations.Limits[r], scan.Recommended.Limits[r], false, resource.Format))
 			}
 		}
 		row = append(row, scanNotes(scan, legacyQuantity))
@@ -253,10 +268,7 @@ func renderTable(report model.Report, cfg *config.Config, color, includeLive boo
 			}
 			row = append(row, name)
 		}
-		currentPods, oldPods := strconv.Itoa(scan.Object.CurrentPods()), strconv.Itoa(scan.Object.DeletedPods())
-		if scan.Batch != nil {
-			currentPods, oldPods = "?", "?"
-		}
+		currentPods, oldPods := podCounts(scan)
 		row = append(row, scan.Object.Namespace, scan.Object.Name, scan.Object.Kind, currentPods, oldPods, scan.Object.Container)
 		for _, r := range model.ResourceTypes {
 			format := tableQuantity(r)
@@ -444,6 +456,9 @@ func scanNoteEntries(scan model.Scan, format func(model.ResourceType) func(float
 	}
 	if b := scan.Batch; b != nil {
 		parts = append(parts, scanNote{Text: fmt.Sprintf("%d succeeded, %d failed, %d incomplete, %d without measured memory. %s", b.Successful, b.Failed, b.Incomplete, b.MissingUsage, b.Reason)})
+		if b.Omitted > 0 {
+			parts = append(parts, scanNote{Text: fmt.Sprintf("Details retained for %d of %d executions.", len(b.Runs), len(b.Runs)+b.Omitted)})
+		}
 		if b.FastestMS > 0 {
 			parts = append(parts, scanNote{Text: fmt.Sprintf("Observed completion %.1f–%.1fs.", float64(b.FastestMS)/1000, float64(b.SlowestMS)/1000)})
 		}

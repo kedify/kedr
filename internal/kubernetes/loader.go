@@ -720,7 +720,7 @@ func (l *Loader) scaledJobs(ctx context.Context, clients Clients, namespace stri
 		if !ok {
 			continue
 		}
-		meta := metav1.ObjectMeta{Name: item.GetName(), Namespace: item.GetNamespace(), UID: item.GetUID(), Generation: item.GetGeneration()}
+		meta := metav1.ObjectMeta{Name: item.GetName(), Namespace: item.GetNamespace(), UID: item.GetUID(), Generation: item.GetGeneration(), Labels: item.GetLabels(), Annotations: item.GetAnnotations(), CreationTimestamp: item.GetCreationTimestamp()}
 		objects := l.objects(clients.Name, meta, "ScaledJob", "", t.Spec.Containers, h)
 		for i := range objects {
 			objects[i].BatchInput = &input

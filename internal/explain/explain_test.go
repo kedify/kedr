@@ -14,6 +14,7 @@ import (
 	"github.com/kedify/kedr/internal/runstore"
 	"github.com/kedify/kedr/internal/strategy"
 	"github.com/kedify/recommender/analysis"
+	"github.com/kedify/recommender/batch"
 )
 
 func fixture(t *testing.T) (runstore.Run, runstore.Row, strategy.Metrics) {
@@ -238,6 +239,21 @@ func TestTraceQuantitiesKeepTheirOwnUnits(t *testing.T) {
 	for key, want := range map[string]string{"freshnessSeconds": "300 s", "throttledSeconds": "300 s", "minimumPositiveIntervals": "300", "eligiblePods": "300", "candidate": "300 mCPU", "sourceComplete": "true"} {
 		if got := traceValue(model.CPU, key, 300); got != want {
 			t.Errorf("%s: got %s, want %s", key, got, want)
+		}
+	}
+}
+
+func TestSavedBatchExplanation(t *testing.T) {
+	run, row, _ := fixture(t)
+	row.Scan.Analysis = nil
+	for _, tc := range []struct {
+		value   int64
+		outcome string
+	}{{0, "unavailable"}, {100, "recommended"}} {
+		row.Scan.Batch = &batch.Review{ProposedRequest: tc.value, Reason: "Fixed-input review.", Tradeoff: "Scheduling can take longer."}
+		card := Build(run, row).Cards[2]
+		if card.Outcome != tc.outcome || !strings.Contains(card.Reason, row.Scan.Batch.Reason) || !strings.Contains(card.Reason, row.Scan.Batch.Tradeoff) {
+			t.Fatalf("saved batch explanation: %+v", card)
 		}
 	}
 }

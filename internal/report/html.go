@@ -16,10 +16,11 @@ var htmlPage string
 var htmlTemplate = template.Must(template.New("report").Parse(htmlPage))
 
 type htmlRow struct {
-	Object   model.Object
-	Severity htmlSeverity
-	Values   []string
-	Notes    []scanNote
+	CurrentPods, DeletedPods string
+	Object                   model.Object
+	Severity                 htmlSeverity
+	Values                   []string
+	Notes                    []scanNote
 }
 
 type htmlSeverity struct {
@@ -53,9 +54,10 @@ func renderHTML(report model.Report, cfg *config.Config) (string, error) {
 			Severity: severityBadge(scan.Severity),
 			Notes:    scanNoteEntries(scan, legacyQuantity),
 		}
+		row.CurrentPods, row.DeletedPods = podCounts(scan)
 		for _, r := range model.ResourceTypes {
 			row.Values = append(row.Values,
-				diff(scan.Object.Allocations.Requests[r], scan.Recommended.Requests[r], scan.Object.CurrentPods(), resource.Format),
+				aggregateRequestDiff(scan, r),
 				transition(scan.Object.Allocations.Requests[r], scan.Recommended.Requests[r], true, resource.Format),
 				transition(scan.Object.Allocations.Limits[r], scan.Recommended.Limits[r], false, resource.Format),
 			)

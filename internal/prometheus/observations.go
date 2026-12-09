@@ -25,6 +25,20 @@ type sampledSeries struct {
 	samples []analysis.Sample
 }
 
+// Keep the fixed-input policy's headroom against the live object as well as the captured limit.
+func liveBatchReview(object model.Object, review batch.Review) *batch.Review {
+	limit := object.Allocations.Limits[model.Memory]
+	if review.ProposedRequest > 0 && (!limit.Set || limit.Unknown || float64(review.ProposedRequest) >= limit.Value) {
+		review.ProposedRequest = 0
+		review.Reason = "Hold because this policy requires a known live memory limit above the proposed request."
+	}
+	if review.Input != *object.BatchInput || review.OwnerGeneration != object.Generation || float64(review.CurrentRequest) != object.Allocations.Requests[model.Memory].Value {
+		review.ProposedRequest = 0
+		review.Reason = "Hold until the collector confirms the live workload generation and template."
+	}
+	return &review
+}
+
 func (c *Client) Gather(ctx context.Context, object model.Object) (strategy.Metrics, []string) {
 	end := time.Now().UTC()
 	start := end.Add(-history(c.cfg))
@@ -39,24 +53,28 @@ func (c *Client) GatherWindow(ctx context.Context, object model.Object, start, e
 		hold := batch.Evaluate(batch.Owner{Target: target, Cohort: batch.Cohort{Input: *object.BatchInput}}, nil, start.UnixMilli(), end.UnixMilli())
 		result.Batch = &hold
 		selector := fmt.Sprintf(`%s{namespace=%q,workloadKind=%q,workloadName=%q,workloadUID=%q,container=%q%s}`, batch.Metric, target.Namespace, target.Kind, target.Name, target.UID, target.Container, clusterMatcher(c.cfg))
-		rows, err := c.QuerySamples(ctx, selector, start, end)
-		if err != nil {
-			return result, []string{"BatchHistoryUnavailable"}
-		}
 		var native batch.Native
 		agents := map[string]bool{}
-		for _, row := range rows {
-			if len(row.Values) == 0 {
-				continue
+		for from := start; from.Before(end); {
+			until := minTime(from.Add(6*time.Hour), end)
+			rows, err := c.QuerySamples(ctx, selector, from, until)
+			if err != nil {
+				return result, []string{"BatchHistoryUnavailable"}
 			}
-			agents[row.Metric["kedify_agent_id"]] = true
-			values := row.Values
-			if row.Metric["observation"] != "observed_memory_bytes" {
-				values = values[len(values)-1:]
+			for _, row := range rows {
+				if len(row.Values) == 0 {
+					continue
+				}
+				agents[row.Metric["kedify_agent_id"]] = true
+				values := row.Values
+				if row.Metric["observation"] != "observed_memory_bytes" {
+					values = values[len(values)-1:]
+				}
+				for _, point := range values {
+					native.Add(row.Metric, int64(math.Round(point.Time*1000)), point.Value)
+				}
 			}
-			for _, point := range values {
-				native.Add(row.Metric, int64(math.Round(point.Time*1000)), point.Value)
-			}
+			from = until
 		}
 		if len(agents) > 1 {
 			return result, []string{"AmbiguousBatchCluster"}
@@ -65,16 +83,8 @@ func (c *Client) GatherWindow(ctx context.Context, object model.Object, start, e
 			if review.Target != target {
 				continue
 			}
-			limit := object.Allocations.Limits[model.Memory]
-			if review.ProposedRequest > 0 && (!limit.Set || limit.Unknown || float64(review.ProposedRequest) >= limit.Value) {
-				review.ProposedRequest = 0
-				review.Reason = "Hold until the live memory limit supports the proposed request."
-			}
-			if review.Input != *object.BatchInput || review.OwnerGeneration != object.Generation || float64(review.CurrentRequest) != object.Allocations.Requests[model.Memory].Value {
-				review.ProposedRequest = 0
-				review.Reason = "Hold until the collector confirms the live workload generation and template."
-			}
-			result.Batch = &review
+			result.Batch = liveBatchReview(object, review)
+			break
 		}
 		return result, nil
 	}

@@ -13,6 +13,7 @@ import (
 	"github.com/kedify/kedr/internal/config"
 	"github.com/kedify/kedr/internal/model"
 	"github.com/kedify/recommender/analysis"
+	"github.com/kedify/recommender/batch"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -147,5 +148,51 @@ func TestBatchHistoryWithWarningHolds(t *testing.T) {
 	result, warnings := c.GatherWindow(context.Background(), model.Object{Namespace: "ns", Name: "pages", Kind: "CronJob", UID: "owner", Container: "worker", BatchInput: &input}, time.Unix(1, 0), time.Unix(100, 0))
 	if len(warnings) != 1 || warnings[0] != "BatchHistoryUnavailable" || result.Batch == nil || result.Batch.ProposedRequest != 0 || result.Batch.Input != input {
 		t.Fatalf("partial history: %+v / %v", result.Batch, warnings)
+	}
+}
+
+func TestBatchWindowFailsClosedOnLaterChunk(t *testing.T) {
+	cfg := config.Default("simple")
+	c, err := New(t.Context(), cfg, "https://prometheus.example", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls int
+	c.http = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		calls++
+		if !strings.Contains(r.URL.Query().Get("query"), "[21600000ms]") {
+			t.Errorf("unbounded batch query: %s", r.URL.Query().Get("query"))
+		}
+		body := `{"status":"success","data":{"resultType":"matrix","result":[]}}`
+		if calls == 2 {
+			body = `{"status":"success","warnings":["incomplete"],"data":{"resultType":"matrix","result":[]}}`
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	input := "small"
+	start := time.Unix(100, 0)
+	result, warnings := c.GatherWindow(t.Context(), model.Object{Kind: "CronJob", Name: "pages", UID: "owner", Container: "worker", BatchInput: &input}, start, start.Add(12*time.Hour))
+	if calls != 2 || len(warnings) != 1 || warnings[0] != "BatchHistoryUnavailable" || result.Batch == nil || result.Batch.ProposedRequest != 0 {
+		t.Fatalf("calls=%d warnings=%v result=%+v", calls, warnings, result.Batch)
+	}
+}
+
+func TestBatchLiveLimitAndInput(t *testing.T) {
+	input := "small"
+	o := model.Object{Generation: 1, BatchInput: &input, Allocations: model.EmptyAllocations()}
+	o.Allocations.Requests[model.Memory] = model.Number(80)
+	r := batch.Review{Cohort: batch.Cohort{Input: input}, OwnerGeneration: 1, CurrentRequest: 80, ProposedRequest: 100}
+	for _, tc := range []struct {
+		limit model.MaybeValue
+		want  int64
+	}{{model.Unset(), 0}, {model.Unknown(), 0}, {model.Number(99), 0}, {model.Number(100), 0}, {model.Number(101), 100}} {
+		o.Allocations.Limits[model.Memory] = tc.limit
+		if got := liveBatchReview(o, r); got.ProposedRequest != tc.want {
+			t.Fatalf("limit %+v: %+v", tc.limit, got)
+		}
+	}
+	input = "large"
+	if got := liveBatchReview(o, r); got.ProposedRequest != 0 || !strings.Contains(got.Reason, "template") {
+		t.Fatalf("stale live input: %+v", got)
 	}
 }

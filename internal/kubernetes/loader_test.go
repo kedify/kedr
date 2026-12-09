@@ -178,11 +178,14 @@ func TestBatchChildVisibilityFollowsSelectedParent(t *testing.T) {
 		"metadata": map[string]any{"name": "hidden", "namespace": "default", "uid": "parent"},
 		"spec":     map[string]any{"jobTargetRef": spec},
 	}}
+	parent.SetLabels(map[string]string{"team": "batch"})
+	parent.SetAnnotations(map[string]string{"description": "fixture"})
+	parent.SetCreationTimestamp(metav1.Unix(1000, 0))
 	if _, err := clients.Dynamic.Resource(scaledJobGVR).Namespace("default").Create(t.Context(), parent, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	got, err = NewLoader(cfg).List(t.Context(), clients)
-	if err != nil || len(got) != 1 || got[0].Kind != "ScaledJob" || got[0].UID != "parent" {
+	if err != nil || len(got) != 1 || got[0].Kind != "ScaledJob" || got[0].UID != "parent" || got[0].Labels["team"] != "batch" || got[0].Annotations["description"] != "fixture" {
 		t.Fatalf("selected parent did not replace its child: %+v (%v)", got, err)
 	}
 }

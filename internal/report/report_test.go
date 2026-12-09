@@ -471,3 +471,18 @@ func TestTableRetainsHeldBatchAndShowsCompletionTradeoff(t *testing.T) {
 		t.Fatalf("completion tradeoff: %s (%v)", out, err)
 	}
 }
+
+func TestBatchExportHasUnknownInventory(t *testing.T) {
+	r := fixture()
+	r.Scans = r.Scans[:1]
+	r.Scans[0].Batch = &batch.Review{}
+	cfg := config.Default("simple")
+	csv, err := renderCSV(r, cfg, false)
+	if err != nil || !strings.Contains(csv, ",?,?,") || strings.Contains(csv, ",+0,") {
+		t.Fatalf("batch CSV: %s (%v)", csv, err)
+	}
+	html, err := renderHTML(r, cfg)
+	if err != nil || strings.Count(html, `<td class="count">?</td>`) != 2 || strings.Contains(html, "<code>+0</code>") {
+		t.Fatalf("batch HTML: %s (%v)", html, err)
+	}
+}
