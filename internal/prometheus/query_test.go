@@ -2,6 +2,7 @@ package prometheus
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -174,6 +175,47 @@ func TestBatchWindowFailsClosedOnLaterChunk(t *testing.T) {
 	result, warnings := c.GatherWindow(t.Context(), model.Object{Kind: "CronJob", Name: "pages", UID: "owner", Container: "worker", BatchInput: &input}, start, start.Add(12*time.Hour))
 	if calls != 2 || len(warnings) != 1 || warnings[0] != "BatchHistoryUnavailable" || result.Batch == nil || result.Batch.ProposedRequest != 0 {
 		t.Fatalf("calls=%d warnings=%v result=%+v", calls, warnings, result.Batch)
+	}
+}
+
+// A Job can outlive a query chunk while the owner switches to another input.
+func TestBatchWindowUsesLatestStateAndRetainsEarlierPeak(t *testing.T) {
+	client, err := New(t.Context(), config.Default("simple"), "https://prometheus.example", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Unix(100, 0)
+	calls := 0
+	client.http = &http.Client{Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+		calls++
+		at := start.Add(time.Duration(calls) * 6 * time.Hour).Unix()
+		row := func(input, job, pod, field string, value int) string {
+			return fmt.Sprintf(`{"metric":{"namespace":"ns","workloadKind":"CronJob","workloadName":"pages","workloadUID":"owner","container":"worker","release":"rev","input":%q,"jobUID":%q,"jobName":%q,"podUID":%q,"observation":%q},"values":[[%d,"%d"]]}`, input, job, job, pod, field, at, value)
+		}
+		input, outcome, peak := "old", 0, 150
+		if calls == 2 {
+			input, outcome, peak = "current", 2, 20
+		}
+		rows := []string{
+			row(input, "", "", "current_request_bytes", 80),
+			row("old", "job", "", "outcome", outcome),
+			row("old", "job", "pod", "restarts", 0),
+			row("old", "job", "pod", "observed_memory_bytes", peak),
+		}
+		body := `{"status":"success","data":{"resultType":"matrix","result":[` + strings.Join(rows, ",") + `]}}`
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	input := "current"
+	object := model.Object{Namespace: "ns", Kind: "CronJob", Name: "pages", UID: "owner", Container: "worker", BatchInput: &input, Allocations: model.EmptyAllocations()}
+	object.Allocations.Requests[model.Memory] = model.Number(80)
+	got, warnings := client.GatherWindow(t.Context(), object, start, start.Add(12*time.Hour))
+	review := got.Batch
+	if calls != 2 || len(warnings) != 0 || review == nil || review.Input != input || review.OtherInputs != 1 || len(review.Runs) != 1 {
+		t.Fatalf("calls=%d warnings=%v review=%+v", calls, warnings, review)
+	}
+	run := review.Runs[0]
+	if run.Outcome != "failed" || len(run.Pods) != 1 || run.Pods[0].ObservedMemory != 150 {
+		t.Fatalf("expected latest Job state and earlier peak: %+v", run)
 	}
 }
 
