@@ -164,7 +164,10 @@ func TestQueueReviewNeedsAnUnpausedOwnerAndKnownAgent(t *testing.T) {
 		knownAgent, wantQueue bool
 	}{
 		{"false", true, true},
+		{"False", true, true},
+		{"0", true, true},
 		{"true", true, false},
+		{"invalid", true, false},
 		{"false", false, false},
 	} {
 		object.Annotations = map[string]string{"autoscaling.keda.sh/paused": tc.paused}

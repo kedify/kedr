@@ -84,7 +84,13 @@ func (c *Client) GatherWindow(ctx context.Context, object model.Object, start, e
 			if review.Target != target {
 				continue
 			}
-			if _, paused := object.Annotations["autoscaling.keda.sh/paused"]; agents[""] || paused && object.Annotations["autoscaling.keda.sh/paused"] != "false" {
+			// Match ScaledJob.NeedToBePausedByAnnotation, including invalid values.
+			paused := false
+			if raw, ok := object.Annotations["autoscaling.keda.sh/paused"]; ok {
+				value, err := strconv.ParseBool(raw)
+				paused = err != nil || value
+			}
+			if agents[""] || paused {
 				review.Queue = nil
 			}
 			result.Batch = liveBatchReview(object, review)
