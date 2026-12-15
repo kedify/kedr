@@ -456,6 +456,15 @@ func scanNoteEntries(scan model.Scan, format func(model.ResourceType) func(float
 	}
 	if b := scan.Batch; b != nil {
 		parts = append(parts, scanNote{Text: fmt.Sprintf("%d succeeded, %d failed, %d incomplete, %d without measured memory. %s", b.Successful, b.Failed, b.Incomplete, b.MissingUsage, b.Reason)})
+		if q := b.Queue; q != nil {
+			note := q.Reason
+			if q.ItemsPerWorkerSecond > 0 {
+				note = fmt.Sprintf("%d of %d waits exceeded %dms. Longest wait %dms, Job to claim up to %dms. Empty at %d claims. %.3g items per worker-second of service. %s", q.Misses, q.Items, q.WaitGoalMS, q.MaxWaitMS, q.MaxJobToClaimMS, q.Drained, q.ItemsPerWorkerSecond, note)
+			}
+			parts = append(parts, scanNote{Text: fmt.Sprintf("Queue wait at generation %d from worker receipts. %s", b.OwnerGeneration, note)})
+		} else if b.Kind == "ScaledJob" {
+			parts = append(parts, scanNote{Text: "Polling review unavailable. Confirm the current owner, queue wait goal and one-item worker receipts. Active Jobs do not measure queue depth."})
+		}
 		if b.Omitted > 0 {
 			parts = append(parts, scanNote{Text: fmt.Sprintf("Details retained for %d of %d executions.", len(b.Runs), len(b.Runs)+b.Omitted)})
 		}

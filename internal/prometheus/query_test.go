@@ -223,18 +223,18 @@ func TestBatchLiveLimitAndInput(t *testing.T) {
 	input := "small"
 	o := model.Object{Generation: 1, BatchInput: &input, Allocations: model.EmptyAllocations()}
 	o.Allocations.Requests[model.Memory] = model.Number(80)
-	r := batch.Review{Cohort: batch.Cohort{Input: input}, OwnerGeneration: 1, CurrentRequest: 80, ProposedRequest: 100}
+	r := batch.Review{Queue: &batch.QueueReview{ProposedSeconds: 5}, Cohort: batch.Cohort{Input: input}, OwnerGeneration: 1, CurrentRequest: 80, ProposedRequest: 100}
 	for _, tc := range []struct {
 		limit model.MaybeValue
 		want  int64
 	}{{model.Unset(), 0}, {model.Unknown(), 0}, {model.Number(99), 0}, {model.Number(100), 0}, {model.Number(101), 100}} {
 		o.Allocations.Limits[model.Memory] = tc.limit
-		if got := liveBatchReview(o, r); got.ProposedRequest != tc.want {
+		if got := liveBatchReview(o, r); got.ProposedRequest != tc.want || got.Queue == nil {
 			t.Fatalf("limit %+v: %+v", tc.limit, got)
 		}
 	}
 	input = "large"
-	if got := liveBatchReview(o, r); got.ProposedRequest != 0 || !strings.Contains(got.Reason, "template") {
+	if got := liveBatchReview(o, r); got.ProposedRequest != 0 || got.Queue != nil || !strings.Contains(got.Reason, "template") {
 		t.Fatalf("stale live input: %+v", got)
 	}
 }

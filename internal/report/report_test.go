@@ -455,11 +455,11 @@ func TestIneligibleCurrentReleaseIsNotLabeledAsSizingSource(t *testing.T) {
 func TestTableRetainsHeldBatchAndShowsCompletionTradeoff(t *testing.T) {
 	cfg := config.Default("simple")
 	r := fixture()
-	b := &batch.Review{Failed: 1, MissingUsage: 1, Reason: "Investigate the deadline."}
+	b := &batch.Review{Failed: 1, MissingUsage: 1, Reason: "Investigate the deadline.", Queue: &batch.QueueReview{Reason: "Wait for complete receipts."}}
 	r.Scans[0].Batch = b
 	r.Scans[0].Recommended = model.Recommendation{}
 	out, err := Render(r, cfg, false)
-	if err != nil || !strings.Contains(out, "1 failed") || !strings.Contains(out, b.Reason) {
+	if err != nil || !strings.Contains(out, "1 failed") || !strings.Contains(out, b.Reason) || !strings.Contains(out, b.Queue.Reason) {
 		t.Fatalf("held batch: %s (%v)", out, err)
 	}
 	b.ProposedRequest = 100
