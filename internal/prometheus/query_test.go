@@ -152,6 +152,43 @@ func TestBatchHistoryWithWarningHolds(t *testing.T) {
 	}
 }
 
+func TestQueueReviewNeedsAnUnpausedOwnerAndKnownAgent(t *testing.T) {
+	client, err := New(t.Context(), config.Default("simple"), "https://prometheus.example", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := "small"
+	object := model.Object{Namespace: "ns", Kind: "ScaledJob", Name: "pages", UID: "owner", Container: "worker", Generation: 3, BatchInput: &input, Allocations: model.EmptyAllocations()}
+	for _, tc := range []struct {
+		paused                string
+		knownAgent, wantQueue bool
+	}{
+		{"false", true, true},
+		{"False", true, true},
+		{"0", true, true},
+		{"true", true, false},
+		{"invalid", true, false},
+		{"false", false, false},
+	} {
+		object.Annotations = map[string]string{"autoscaling.keda.sh/paused": tc.paused}
+		client.http = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			labels := `"namespace":"ns","workloadKind":"ScaledJob","workloadName":"pages","workloadUID":"owner","container":"worker","release":"rev","input":"small"`
+			if tc.knownAgent {
+				labels += `,"kedify_agent_id":"agent"`
+			}
+			body := fmt.Sprintf(`{"status":"success","data":{"resultType":"matrix","result":[
+				{"metric":{%[1]s,"observation":"owner_generation"},"values":[[99,"3"]]},
+				{"metric":{%[1]s,"observation":"queue_wait_goal_ms"},"values":[[99,"9500"]]}
+			]}}`, labels)
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+		})}
+		got, warnings := client.GatherWindow(t.Context(), object, time.Unix(1, 0), time.Unix(100, 0))
+		if len(warnings) != 0 || got.Batch == nil || got.Batch.OwnerGeneration != 3 || (got.Batch.Queue != nil) != tc.wantQueue {
+			t.Fatalf("case %+v: warnings=%v batch=%+v", tc, warnings, got.Batch)
+		}
+	}
+}
+
 func TestBatchWindowFailsClosedOnLaterChunk(t *testing.T) {
 	cfg := config.Default("simple")
 	c, err := New(t.Context(), cfg, "https://prometheus.example", nil)
@@ -223,18 +260,18 @@ func TestBatchLiveLimitAndInput(t *testing.T) {
 	input := "small"
 	o := model.Object{Generation: 1, BatchInput: &input, Allocations: model.EmptyAllocations()}
 	o.Allocations.Requests[model.Memory] = model.Number(80)
-	r := batch.Review{Cohort: batch.Cohort{Input: input}, OwnerGeneration: 1, CurrentRequest: 80, ProposedRequest: 100}
+	r := batch.Review{Queue: &batch.QueueReview{ProposedSeconds: 5}, Cohort: batch.Cohort{Input: input}, OwnerGeneration: 1, CurrentRequest: 80, ProposedRequest: 100}
 	for _, tc := range []struct {
 		limit model.MaybeValue
 		want  int64
 	}{{model.Unset(), 0}, {model.Unknown(), 0}, {model.Number(99), 0}, {model.Number(100), 0}, {model.Number(101), 100}} {
 		o.Allocations.Limits[model.Memory] = tc.limit
-		if got := liveBatchReview(o, r); got.ProposedRequest != tc.want {
+		if got := liveBatchReview(o, r); got.ProposedRequest != tc.want || got.Queue == nil {
 			t.Fatalf("limit %+v: %+v", tc.limit, got)
 		}
 	}
 	input = "large"
-	if got := liveBatchReview(o, r); got.ProposedRequest != 0 || !strings.Contains(got.Reason, "template") {
+	if got := liveBatchReview(o, r); got.ProposedRequest != 0 || got.Queue != nil || !strings.Contains(got.Reason, "template") {
 		t.Fatalf("stale live input: %+v", got)
 	}
 }
