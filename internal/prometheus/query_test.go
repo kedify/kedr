@@ -152,6 +152,40 @@ func TestBatchHistoryWithWarningHolds(t *testing.T) {
 	}
 }
 
+func TestQueueReviewNeedsAnUnpausedOwnerAndKnownAgent(t *testing.T) {
+	client, err := New(t.Context(), config.Default("simple"), "https://prometheus.example", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := "small"
+	object := model.Object{Namespace: "ns", Kind: "ScaledJob", Name: "pages", UID: "owner", Container: "worker", Generation: 3, BatchInput: &input, Allocations: model.EmptyAllocations()}
+	for _, tc := range []struct {
+		paused                string
+		knownAgent, wantQueue bool
+	}{
+		{"false", true, true},
+		{"true", true, false},
+		{"false", false, false},
+	} {
+		object.Annotations = map[string]string{"autoscaling.keda.sh/paused": tc.paused}
+		client.http = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			labels := `"namespace":"ns","workloadKind":"ScaledJob","workloadName":"pages","workloadUID":"owner","container":"worker","release":"rev","input":"small"`
+			if tc.knownAgent {
+				labels += `,"kedify_agent_id":"agent"`
+			}
+			body := fmt.Sprintf(`{"status":"success","data":{"resultType":"matrix","result":[
+				{"metric":{%[1]s,"observation":"owner_generation"},"values":[[99,"3"]]},
+				{"metric":{%[1]s,"observation":"queue_wait_goal_ms"},"values":[[99,"9500"]]}
+			]}}`, labels)
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+		})}
+		got, warnings := client.GatherWindow(t.Context(), object, time.Unix(1, 0), time.Unix(100, 0))
+		if len(warnings) != 0 || got.Batch == nil || got.Batch.OwnerGeneration != 3 || (got.Batch.Queue != nil) != tc.wantQueue {
+			t.Fatalf("case %+v: warnings=%v batch=%+v", tc, warnings, got.Batch)
+		}
+	}
+}
+
 func TestBatchWindowFailsClosedOnLaterChunk(t *testing.T) {
 	cfg := config.Default("simple")
 	c, err := New(t.Context(), cfg, "https://prometheus.example", nil)
