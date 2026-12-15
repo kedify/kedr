@@ -455,13 +455,22 @@ func TestIneligibleCurrentReleaseIsNotLabeledAsSizingSource(t *testing.T) {
 func TestTableRetainsHeldBatchAndShowsCompletionTradeoff(t *testing.T) {
 	cfg := config.Default("simple")
 	r := fixture()
-	b := &batch.Review{Failed: 1, MissingUsage: 1, Reason: "Investigate the deadline.", Queue: &batch.QueueReview{Reason: "Wait for complete receipts."}}
+	b := &batch.Review{Target: batch.Target{Kind: "ScaledJob"}, Failed: 1, MissingUsage: 1, Reason: "Investigate the deadline."}
 	r.Scans[0].Batch = b
 	r.Scans[0].Recommended = model.Recommendation{}
 	out, err := Render(r, cfg, false)
-	if err != nil || !strings.Contains(out, "1 failed") || !strings.Contains(out, b.Reason) || !strings.Contains(out, b.Queue.Reason) {
+	if err != nil || !strings.Contains(out, "1 failed") || !strings.Contains(out, b.Reason) || !strings.Contains(out, "unpaused") || !strings.Contains(out, "Agent ID") {
 		t.Fatalf("held batch: %s (%v)", out, err)
 	}
+	b.Failed, b.Successful, b.OwnerGeneration = 0, 3, 3
+	b.Reason = "Missing memory observations."
+	b.Queue = &batch.QueueReview{Items: 3, Misses: 3, Drained: 3, WaitGoalMS: 9500, MaxWaitMS: 16599, MaxJobToClaimMS: 2803, ItemsPerWorkerSecond: 0.37, Reason: "Try a shorter polling interval."}
+	out, err = Render(r, cfg, false)
+	if err != nil || !strings.Contains(out, "3 of 3 waits exceeded 9500ms") || !strings.Contains(out, "0.37 items per worker-second") || !strings.Contains(out, b.Queue.Reason) {
+		t.Fatalf("queue wait with held memory: %s (%v)", out, err)
+	}
+	b.MissingUsage = 0
+	b.Reason = "Review the memory request."
 	b.ProposedRequest = 100
 	b.FastestMS = 12000
 	b.SlowestMS = 15000

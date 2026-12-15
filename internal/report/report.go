@@ -461,9 +461,12 @@ func scanNoteEntries(scan model.Scan, format func(model.ResourceType) func(float
 			if q.ItemsPerWorkerSecond > 0 {
 				note = fmt.Sprintf("%d of %d waits exceeded %dms. Longest wait %dms, Job to claim up to %dms. Empty at %d claims. %.3g items per worker-second of service. %s", q.Misses, q.Items, q.WaitGoalMS, q.MaxWaitMS, q.MaxJobToClaimMS, q.Drained, q.ItemsPerWorkerSecond, note)
 			}
-			parts = append(parts, scanNote{Text: fmt.Sprintf("Queue wait at generation %d from worker receipts. %s", b.OwnerGeneration, note)})
+			if b.OwnerGeneration > 0 {
+				note = fmt.Sprintf("Generation %d. %s", b.OwnerGeneration, note)
+			}
+			parts = append(parts, scanNote{Text: "Queue wait. " + note})
 		} else if b.Kind == "ScaledJob" {
-			parts = append(parts, scanNote{Text: "Polling review unavailable. Confirm the current owner, queue wait goal and one-item worker receipts. Active Jobs do not measure queue depth."})
+			parts = append(parts, scanNote{Text: "Polling review unavailable. Check that the ScaledJob is current and unpaused and the collector reports an Agent ID. Verify the wait goal and one receipt per item. Active Jobs do not measure queue depth."})
 		}
 		if b.Omitted > 0 {
 			parts = append(parts, scanNote{Text: fmt.Sprintf("Details retained for %d of %d executions.", len(b.Runs), len(b.Runs)+b.Omitted)})
