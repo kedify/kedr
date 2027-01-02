@@ -99,3 +99,21 @@ func TestFullWindowJVMConfidenceNamesLimitingSignal(t *testing.T) {
 		t.Fatal(notes)
 	}
 }
+
+func TestGPURequestRatePrecision(t *testing.T) {
+	for _, tc := range []struct {
+		rate float64
+		want string
+	}{
+		{0, "≈0"}, {0.00001, "<0.0001"}, {0.0001, "≈0.0001"},
+		{99.94, "≈99.94"}, {100, "≈100"}, {100.4, "≈100"},
+	} {
+		object := model.Object{RuntimeGuidance: []rg.Finding{{
+			Resource: "gpu", ReservationCoverage: 1,
+			Efficiency: &rg.ServingEfficiency{RequestsPerGPUHour: tc.rate, From: 1000, To: 901000},
+		}}}
+		if got := liveEvidenceNotes(object, true); !strings.Contains(got, tc.want+" successful requests per reserved GPU-hour") {
+			t.Errorf("rate %g, want %s in %q", tc.rate, tc.want, got)
+		}
+	}
+}
