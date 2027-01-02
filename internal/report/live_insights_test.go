@@ -66,7 +66,7 @@ func TestRuntimeEvidenceShowsSelectedAllocationAndJVMCanary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"reservation coverage 100.0% of 15 min", "successful requests per reserved GPU-hour over 15.0 min", "1 nvidia.com/gpu allocated", "A100-SXM4-80GB 0.0% utilization", "framebuffer used 28672.0 MiB", "heap committed 240.0 MiB", "GC 8.0%", "container limit 256 → 288 MiB", "1 amd.com/gpu allocated", "VRAM used 2048.0 MiB", "VRAM capacity 196608.0 MiB", "GPU count 2 → 1", "trial confidence 88% · framebuffer used (GPU-b) coverage 93.3%"} {
+	for _, want := range []string{"reservation coverage 100.0% of 15 min", "≈18000 successful requests per reserved GPU-hour over 15.0 min", "1 nvidia.com/gpu allocated", "A100-SXM4-80GB 0.0% utilization", "framebuffer used 28672.0 MiB", "heap committed 240.0 MiB", "GC 8.0%", "container limit 256 → 288 MiB", "1 amd.com/gpu allocated", "VRAM used 2048.0 MiB", "VRAM capacity 196608.0 MiB", "GPU count 2 → 1", "trial confidence 88% · framebuffer used (GPU-b) coverage 93.3%"} {
 		if !strings.Contains(output, want) {
 			t.Errorf("missing %q in %q", want, output)
 		}
