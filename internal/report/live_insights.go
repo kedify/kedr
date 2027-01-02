@@ -72,6 +72,14 @@ func liveEvidenceNotes(object model.Object, explain bool) string {
 		if f.ResourceHours != nil {
 			text += fmt.Sprintf(" · %.2f GPU-hours observed", *f.ResourceHours)
 		}
+		if f.ReservationCoverage > 0 {
+			text += fmt.Sprintf(" · reservation coverage %.1f%% of 15 min", 100*f.ReservationCoverage)
+			if e := f.Efficiency; e != nil {
+				text += fmt.Sprintf(" · ≈%.4g successful requests per reserved GPU-hour over %.1f min", e.RequestsPerGPUHour, float64(e.To-e.From)/60000)
+			} else {
+				text += " · efficiency unknown without aligned single-worker throughput"
+			}
+		}
 		if len(f.Missing) > 0 {
 			text += " (missing: " + strings.Join(f.Missing, ", ") + ")"
 		}
