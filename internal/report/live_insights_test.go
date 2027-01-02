@@ -51,7 +51,7 @@ func TestRuntimeEvidenceShowsSelectedAllocationAndJVMCanary(t *testing.T) {
 			{Signal: "framebuffer_used", Source: "amd-device-metrics", Unit: "MiB", Last: 2048},
 			{Signal: "framebuffer_total", Source: "amd-device-metrics", Unit: "MiB", Last: 196608},
 		}},
-		{Resource: "gpu", State: "proposal", Original: 2, Proposed: 1, Unit: "devices",
+		{Resource: "gpu", State: "proposal", Original: 2, Proposed: 1, Unit: "devices", ReservationCoverage: 1, Efficiency: &rg.ServingEfficiency{RequestsPerGPUHour: 18000, From: 1000, To: 901000},
 			TrialConfidence: &rg.TrialConfidence{Score: 88, Coverage: 14.0 / 15, LimitingSignal: "framebuffer_used", LimitingDevice: "GPU-b"}},
 		{Resource: "jvm", State: "proposal", Original: 256 << 20, Proposed: 288 << 20, Unit: "bytes", Readings: []rg.Reading{
 			{Signal: "heap_committed", Last: 240 << 20},
@@ -66,7 +66,7 @@ func TestRuntimeEvidenceShowsSelectedAllocationAndJVMCanary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"1 nvidia.com/gpu allocated", "A100-SXM4-80GB 0.0% utilization", "framebuffer used 28672.0 MiB", "heap committed 240.0 MiB", "GC 8.0%", "container limit 256 → 288 MiB", "1 amd.com/gpu allocated", "VRAM used 2048.0 MiB", "VRAM capacity 196608.0 MiB", "GPU count 2 → 1", "trial confidence 88% · framebuffer used (GPU-b) coverage 93.3%"} {
+	for _, want := range []string{"reservation coverage 100.0% of 15 min", "≈18000 successful requests per reserved GPU-hour over 15.0 min", "1 nvidia.com/gpu allocated", "A100-SXM4-80GB 0.0% utilization", "framebuffer used 28672.0 MiB", "heap committed 240.0 MiB", "GC 8.0%", "container limit 256 → 288 MiB", "1 amd.com/gpu allocated", "VRAM used 2048.0 MiB", "VRAM capacity 196608.0 MiB", "GPU count 2 → 1", "trial confidence 88% · framebuffer used (GPU-b) coverage 93.3%"} {
 		if !strings.Contains(output, want) {
 			t.Errorf("missing %q in %q", want, output)
 		}
@@ -97,5 +97,23 @@ func TestFullWindowJVMConfidenceNamesLimitingSignal(t *testing.T) {
 	notes := liveEvidenceNotes(model.Object{RuntimeGuidance: []rg.Finding{f}}, false)
 	if !strings.Contains(notes, "trial confidence 95% · heap max coverage 100.0%") {
 		t.Fatal(notes)
+	}
+}
+
+func TestGPURequestRatePrecision(t *testing.T) {
+	for _, tc := range []struct {
+		rate float64
+		want string
+	}{
+		{0, "≈0"}, {0.00001, "<0.0001"}, {0.0001, "≈0.0001"},
+		{99.94, "≈99.94"}, {100, "≈100"}, {100.4, "≈100"},
+	} {
+		object := model.Object{RuntimeGuidance: []rg.Finding{{
+			Resource: "gpu", ReservationCoverage: 1,
+			Efficiency: &rg.ServingEfficiency{RequestsPerGPUHour: tc.rate, From: 1000, To: 901000},
+		}}}
+		if got := liveEvidenceNotes(object, true); !strings.Contains(got, tc.want+" successful requests per reserved GPU-hour") {
+			t.Errorf("rate %g, want %s in %q", tc.rate, tc.want, got)
+		}
 	}
 }
